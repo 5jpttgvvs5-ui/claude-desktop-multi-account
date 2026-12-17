@@ -1,5 +1,6 @@
 import AppKit
 import CoreServices
+import Darwin
 
 struct AppError: LocalizedError {
     let message: String
@@ -28,56 +29,53 @@ final class Manager: ObservableObject {
     @Published var handler: String = ""
     @Published var error: String?
     @Published var showAdd = false
-    @Published var pendingLink: URL?
+    @Published private var callbackQueue = CallbackQueue()
+    @Published private(set) var callbackDeliveryInProgress = false
 
+    var pendingCallbacks: [PendingCallback] { callbackQueue.items }
+    var pendingLink: URL? { callbackQueue.items.first?.url }
     var selfID: String { Bundle.main.bundleIdentifier ?? "app.claude.multimanager" }
     var routingOn: Bool { handler == selfID }
     var sourceVersion: String? { Paths.sourceApp.flatMap(bundleVersion) }
 
     // MARK: process state
 
-    private struct Proc { let pid: Int; let cmd: String }
+    private func processes() -> [ClaudeProcess] { ProcessInspector.claudeProcesses() }
 
-    private func processes() -> [Proc] {
-        run("/bin/ps", ["-axo", "pid=,command="]).out.split(separator: "\n").compactMap { line in
-            let s = line.drop { $0 == " " }
-            guard let sp = s.firstIndex(of: " "), let pid = Int(s[..<sp]) else { return nil }
-            return Proc(pid: pid, cmd: String(s[s.index(after: sp)...]))
-        }
+    private func isMainClaudeProcess(_ process: ClaudeProcess) -> Bool {
+        !process.arguments.contains(where: { $0 == "--type" || $0.hasPrefix("--type=") })
     }
 
-    /// Main (non-helper) Claude process of this account, found by app path + data dir.
-    private func pid(of a: Account, in procs: [Proc]) -> Int? {
-        let exe = a.appPath + "/Contents/MacOS/Claude"
-        return procs.first { p in
-            guard p.cmd.hasPrefix(exe), !p.cmd.contains("--type=") else { return false }
-            let rest = p.cmd.dropFirst(exe.count)
-            guard rest.isEmpty || rest.first == " " else { return false }
-            if let dd = a.dataDir { return usesDataDir(p.cmd, dd) }
-            return !p.cmd.contains("--user-data-dir=")
+    private func pid(of account: Account, in processes: [ClaudeProcess]) -> Int? {
+        let expected = URL(fileURLWithPath: account.appPath + "/Contents/MacOS/Claude").standardizedFileURL.path
+        return processes.first { process in
+            guard process.executablePath == expected, isMainClaudeProcess(process) else { return false }
+            switch ClaudeLaunchArguments.profileDirectory(in: process.arguments) {
+            case .missing: return account.dataDir == nil
+            case .value(let directory):
+                guard let expectedDirectory = account.dataDir else { return false }
+                return URL(fileURLWithPath: directory).standardizedFileURL.path ==
+                       URL(fileURLWithPath: expectedDirectory).standardizedFileURL.path
+            case .invalid: return false
+            }
         }?.pid
     }
 
-    /// Match a complete --user-data-dir argument, including paths that share a prefix.
-    private func usesDataDir(_ command: String, _ directory: String) -> Bool {
-        let forms = ["--user-data-dir=" + directory, "--user-data-dir=\"" + directory + "\"",
-                     "--user-data-dir='" + directory + "'"]
-        for form in forms {
-            guard let range = command.range(of: form) else { continue }
-            let suffix = command[range.upperBound...]
-            if suffix.isEmpty || suffix.first == " " || suffix.first == "\t" { return true }
-        }
-        return false
-    }
-
-    /// Any Claude main process (whatever app path) using this exact data dir.
-    private func dirUsers(_ dd: String) -> [Int] {
-        processes().filter {
-            $0.cmd.contains("/Contents/MacOS/Claude") && !$0.cmd.contains("--type=") && usesDataDir($0.cmd, dd)
+    /// Find processes using a data directory even when launched outside this manager.
+    private func dirUsers(_ directory: String) -> [Int] {
+        let expected = URL(fileURLWithPath: directory).standardizedFileURL.path
+        return processes().filter { process in
+            guard isMainClaudeProcess(process),
+                  process.executablePath.hasSuffix("/Contents/MacOS/Claude") else { return false }
+            guard case .value(let actual) = ClaudeLaunchArguments.profileDirectory(in: process.arguments) else {
+                return false
+            }
+            return URL(fileURLWithPath: actual).standardizedFileURL.path == expected
         }.map(\.pid)
     }
 
     func refresh() {
+        expirePendingCallbacks()
         let procs = processes()
         var r: [String: Int] = [:]
         for a in accounts { if let p = pid(of: a, in: procs) { r[a.name] = p } }
@@ -178,27 +176,67 @@ final class Manager: ObservableObject {
         Task { try? await Task.sleep(nanoseconds: 1_500_000_000); refresh() }
     }
 
-    /// Hands a claude:// link to the account's own copy (open -a <copy> reaches the instance running from that path).
-    func deliver(_ url: URL, to a: Account) async {
+    /// Dispatch pending callbacks in FIFO order. URLs remain in memory only.
+    private func enqueueCallback(_ url: URL) {
+        switch callbackQueue.enqueue(url, now: Date()) {
+        case .added, .duplicate, .notClaudeURL: break
+        case .full:
+            error = "Too many sign-in links arrived. Finish or cancel a pending link first."
+        }
+    }
+
+    private func expirePendingCallbacks() {
+        guard !callbackDeliveryInProgress else { return }
+        callbackQueue.expire(now: Date())
+    }
+
+    func cancelPendingLink() {
+        guard !callbackDeliveryInProgress else { return }
+        callbackQueue.removeFirst()
+    }
+
+    func openPendingLink(in account: Account) {
+        guard !callbackDeliveryInProgress, let callback = callbackQueue.items.first else { return }
+        callbackDeliveryInProgress = true
+        Task { @MainActor in
+            let delivered = await deliver(callback.url, to: account)
+            callbackDeliveryInProgress = false
+            if delivered { callbackQueue.removeFirst(if: callback.id) }
+        }
+    }
+
+    /// True means Launch Services accepted the callback; it does not prove OAuth completed.
+    func deliver(_ url: URL, to account: Account) async -> Bool {
         do {
-            if pidNow(a) == nil {
-                try start(a)
+            if pidNow(account) == nil {
+                try start(account)
                 var up = false
-                for _ in 0..<60 { if pidNow(a) != nil { up = true; break }; try? await Task.sleep(nanoseconds: 500_000_000) }
-                guard up else { error = "\(a.name) did not start."; return }
-                try? await Task.sleep(nanoseconds: 4_000_000_000) // let the app finish booting before the link event
+                for _ in 0..<60 {
+                    if pidNow(account) != nil { up = true; break }
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                }
+                guard up else { throw AppError(message: "\(account.name) did not start with its expected profile.") }
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
             }
-            try validateAppPath(a)
-            log("deliver to \(a.name)")
+            try validateAppPath(account)
+            guard pidNow(account) != nil else {
+                throw AppError(message: "\(account.name) is no longer running with its expected profile.")
+            }
+            log("deliver to \(account.name)")
             let configuration = NSWorkspace.OpenConfiguration()
             do {
-                try await NSWorkspace.shared.open([url], withApplicationAt: URL(fileURLWithPath: a.appPath),
+                try await NSWorkspace.shared.open([url], withApplicationAt: URL(fileURLWithPath: account.appPath),
                                                   configuration: configuration)
             } catch {
-                throw AppError(message: "macOS could not open the link in \(a.name).")
+                throw AppError(message: "macOS could not open the callback in \(account.name).")
             }
-        } catch { self.error = error.localizedDescription }
-        refresh()
+            refresh()
+            return true
+        } catch {
+            self.error = error.localizedDescription
+            refresh()
+            return false
+        }
     }
 
     private func pidNow(_ a: Account) -> Int? { pid(of: a, in: processes()) }
@@ -292,7 +330,10 @@ final class Manager: ObservableObject {
         guard AccountFiles.canManageLauncher(a) else { error = "The launcher folder is not safe to modify."; return }
         let app = launcherPath(a), fm = FileManager.default
         do {
-            try AccountFiles.removeIfPresent(app)
+            if fm.fileExists(atPath: app), !AccountFiles.isManagedLauncher(a) {
+                throw AppError(message: "A launcher already exists at this path but is not owned by this app. It was left untouched.")
+            }
+            if AccountFiles.isManagedLauncher(a) { try AccountFiles.removeIfPresent(app) }
             try fm.createDirectory(atPath: app + "/Contents/MacOS", withIntermediateDirectories: true)
             try fm.createDirectory(atPath: app + "/Contents/Resources", withIntermediateDirectories: true)
             let script = app + "/Contents/MacOS/launch"
@@ -300,6 +341,7 @@ final class Manager: ObservableObject {
             try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script)
             let info: [String: Any] = [
                 "CFBundleIdentifier": "app.claude.multimanager.account.\(a.name)", "CFBundleName": "Claude \(a.name)",
+                "app.claude.multimanager.managed": true,
                 "CFBundleExecutable": "launch", "CFBundlePackageType": "APPL", "CFBundleIconFile": "AppIcon",
                 "CFBundleVersion": "1", "CFBundleShortVersionString": "1", "LSUIElement": true]
             try (info as NSDictionary).write(to: URL(fileURLWithPath: app + "/Contents/Info.plist"))
@@ -330,6 +372,10 @@ final class Manager: ObservableObject {
                 error = "Could not locate the manager app executable."
                 return
             }
+            let previousHandler = currentHandler()
+            if previousHandler != selfID && !previousHandler.isEmpty {
+                UserDefaults.standard.set(previousHandler, forKey: "previousClaudeURLHandler")
+            }
             let plist: [String: Any] = [
                 "Label": Paths.agentLabel, "ProgramArguments": [exe, "--claim"],
                 "WatchPaths": [Paths.launchServicesPrefs], "ThrottleInterval": 5]
@@ -350,7 +396,8 @@ final class Manager: ObservableObject {
                 _ = run("/bin/launchctl", ["bootout", "gui/\(uid)/\(Paths.agentLabel)"])
                 let loaded = run("/bin/launchctl", ["bootstrap", "gui/\(uid)", Paths.agentPlist])
                 guard loaded.status == 0 else {
-                    _ = LSSetDefaultHandlerForURLScheme("claude" as CFString, Paths.claudeBundleID as CFString)
+                    let restore = UserDefaults.standard.string(forKey: "previousClaudeURLHandler") ?? Paths.claudeBundleID
+                    _ = LSSetDefaultHandlerForURLScheme("claude" as CFString, restore as CFString)
                     try? fm.removeItem(atPath: Paths.agentPlist)
                     throw AppError(message: "macOS could not activate the URL routing LaunchAgent.")
                 }
@@ -361,11 +408,13 @@ final class Manager: ObservableObject {
         } else {
             _ = run("/bin/launchctl", ["bootout", "gui/\(uid)/\(Paths.agentLabel)"])
             try? fm.removeItem(atPath: Paths.agentPlist)
-            let status = LSSetDefaultHandlerForURLScheme("claude" as CFString, Paths.claudeBundleID as CFString)
+            let restore = UserDefaults.standard.string(forKey: "previousClaudeURLHandler") ?? Paths.claudeBundleID
+            let status = LSSetDefaultHandlerForURLScheme("claude" as CFString, restore as CFString)
             if status == noErr {
+                UserDefaults.standard.removeObject(forKey: "previousClaudeURLHandler")
                 log("routing off")
             } else {
-                error = "macOS could not restore Claude Desktop as the callback handler (\(status))."
+                error = "macOS could not restore the previous callback handler (\(status))."
             }
         }
         refresh()
@@ -391,17 +440,11 @@ final class Manager: ObservableObject {
     // MARK: "which account?" chooser for claude:// links (shown inside the main window, see ContentView)
 
     func route(_ url: URL) {
-        guard url.scheme == "claude" else { return }
+        guard url.scheme?.lowercased() == "claude" else { return }
         guard !accounts.isEmpty else { error = "Add an account first."; showMainWindow(); return }
         log("link received")
-        pendingLink = url
+        enqueueCallback(url)
         showMainWindow()
-    }
-
-    func openPendingLink(in a: Account) {
-        guard let url = pendingLink else { return }
-        pendingLink = nil
-        Task { await deliver(url, to: a) }
     }
 
     private func showMainWindow() {

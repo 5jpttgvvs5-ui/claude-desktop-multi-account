@@ -12,6 +12,15 @@ This document separates source-level checks from tests that must run on a real m
 - Made app-copy refresh use a temporary clone and backup/restore path rather than deleting the existing copy before the replacement is ready.
 - Added regression checks for callback redaction, log privacy, symlink-safe cleanup, and registry permissions.
 
+## Additional findings from the hardening branch
+
+- The upstream callback-routing report #98549 was still open when checked on 2026-12-17; it had one comment and described the callback being delivered to the first-registered running instance.
+- The update/relaunch report #115907 was also still open when checked on 2026-12-17 (labelled `invalid` in the issue tracker, but not technically resolved by a maintainer reply in the issue body). Its reproduction describes the `--user-data-dir` argument being lost on stealth-update relaunch.
+- Process matching has been changed to enumerate PIDs, then read executable paths and NUL-separated argv via macOS APIs. Unit coverage exercises exact argument parsing, including paths with spaces and duplicate/empty flags.
+- Pending callbacks now use an in-memory FIFO with deduplication, capacity limits, expiry, cancellation, and retry retention after a failed dispatch.
+- Account launcher deletion/replacement now requires a project marker and matching bundle identifier. Unmarked launchers are left untouched.
+- URL routing stores the previous registered handler and attempts to restore it when routing is disabled or LaunchAgent startup fails.
+
 ## Not yet verified
 
 These checks require a macOS runner or the target Mac:

@@ -23,16 +23,33 @@ struct Regression {
 
         try mkdir(original)
         try mkdir(data)
-        try mkdir(launchers + "/Claude personal.app")
+        func makeManagedLauncher(_ path: String, _ name: String) throws {
+            try mkdir(path + "/Contents/MacOS")
+            try "launcher".write(toFile: path + "/Contents/MacOS/launch", atomically: true, encoding: .utf8)
+            let info: [String: Any] = [
+                "CFBundleIdentifier": "app.claude.multimanager.account.\(name)",
+                "app.claude.multimanager.managed": true,
+                "CFBundleExecutable": "launch"
+            ]
+            try (info as NSDictionary).write(to: URL(fileURLWithPath: path + "/Contents/Info.plist"))
+        }
+        let personalLauncher = launchers + "/Claude personal.app"
+        try makeManagedLauncher(personalLauncher, "personal")
         try remove(personal)
-        precondition(exists(original) && !exists(launchers + "/Claude personal.app"))
+        precondition(exists(original) && !exists(personalLauncher))
 
         try mkdir(profile.appPath)
         try mkdir(apps + "/work/sibling")
-        try mkdir(launchers + "/Claude work.app")
+        let workLauncher = launchers + "/Claude work.app"
+        try makeManagedLauncher(workLauncher, "work")
         try remove(profile)
-        precondition(!exists(profile.appPath) && !exists(launchers + "/Claude work.app"))
+        precondition(!exists(profile.appPath) && !exists(workLauncher))
         precondition(exists(apps + "/work/sibling") && exists(data))
+
+        let foreignLauncher = launchers + "/Claude foreign.app"
+        try mkdir(foreignLauncher)
+        try remove(Account(name: "foreign", dataDir: data, appPath: apps + "/foreign/Claude.app"))
+        precondition(exists(foreignLauncher))
         try remove(profile)
 
         let external = temp + "/external"

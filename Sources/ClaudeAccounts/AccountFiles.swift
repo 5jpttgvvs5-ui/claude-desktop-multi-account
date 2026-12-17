@@ -14,8 +14,27 @@ enum AccountFiles {
         return ![root, apps, directory, a.appPath].contains(where: isLink)
     }
 
+    static func isManagedLauncher(_ a: Account, launchers: String = Paths.launchers) -> Bool {
+        guard Registry.validName(a.name) else { return false }
+        let app = launchers + "/Claude " + a.name + ".app"
+        let contents = app + "/Contents"
+        let infoPath = contents + "/Info.plist"
+        let executable = contents + "/MacOS/launch"
+        guard ![app, contents, infoPath, executable].contains(where: isLink),
+              let info = NSDictionary(contentsOfFile: infoPath) as? [String: Any],
+              info["CFBundleIdentifier"] as? String == "app.claude.multimanager.account.\(a.name)",
+              info["app.claude.multimanager.managed"] as? Bool == true,
+              info["CFBundleExecutable"] as? String == "launch",
+              FileManager.default.fileExists(atPath: executable) else { return false }
+        return true
+    }
+
     static func canManageLauncher(_ a: Account, launchers: String = Paths.launchers) -> Bool {
-        Registry.validName(a.name) && !isLink((launchers as NSString).deletingLastPathComponent) && !isLink(launchers)
+        guard Registry.validName(a.name),
+              !isLink((launchers as NSString).deletingLastPathComponent),
+              !isLink(launchers) else { return false }
+        let app = launchers + "/Claude " + a.name + ".app"
+        return !FileManager.default.fileExists(atPath: app) || isManagedLauncher(a, launchers: launchers)
     }
 
     static func remove(_ a: Account, root: String = Paths.root, launchers: String = Paths.launchers) throws {
@@ -24,7 +43,8 @@ enum AccountFiles {
             // rmdir only removes an empty directory. Sibling files belong to the user.
             _ = rmdir((a.appPath as NSString).deletingLastPathComponent)
         }
-        if canManageLauncher(a, launchers: launchers) {
+        if canManageLauncher(a, launchers: launchers),
+           isManagedLauncher(a, launchers: launchers) {
             try removeIfPresent(launchers + "/Claude " + a.name + ".app")
         }
     }

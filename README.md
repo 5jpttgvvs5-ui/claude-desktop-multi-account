@@ -16,6 +16,8 @@ This project uses separate Claude app copies and separate `--user-data-dir` fold
 - Use an independent copy of `Claude.app` for each additional profile.
 - Detect when an account's data directory is already in use, rather than deliberately opening the same profile twice.
 - Optionally register this app as the `claude://` URL handler and ask which account should receive a callback.
+- Queue multiple pending callbacks in memory, deduplicate identical pending links, and keep a failed dispatch available for retry.
+- Inspect Claude executable paths and argv through macOS process APIs rather than parsing the human-readable command column from `ps`.
 - Keep callback URLs in memory for delivery; show a redacted preview and never write the full URL to the log.
 - Preserve account data when removing an account entry. Removing a profile removes only app/launcher copies managed by this tool; it does not delete the account's Claude data directory.
 
@@ -59,7 +61,8 @@ Do not assume the callback was routed correctly just because the browser says si
 ## Known limitations and risks
 
 - Claude Desktop's handling of `--user-data-dir`, app-copy identity, and custom URL callbacks may change between releases.
-- An in-app Claude auto-update may relaunch a copy without retaining its profile argument. Verify every update before relying on it.
+- An in-app Claude auto-update may relaunch a copy without retaining its profile argument. The manager cannot patch Claude's updater; verify every update before relying on it.
+- macOS accepting an `NSWorkspace.open` request does not prove that Claude consumed the callback in the selected profile. This still requires a real two-account test.
 - Multiple Claude windows may share the same Dock icon.
 - Live verification of simultaneous sign-in, callback delivery, and account isolation remains a required manual test on macOS. See [docs/VERIFICATION.md](docs/VERIFICATION.md).
 

@@ -159,7 +159,9 @@ struct ContentView: View {
                 }
                 Spacer()
                 if m.pendingLink != nil {
-                    Button("Open link") { m.openPendingLink(in: a) }.buttonStyle(.borderedProminent).controlSize(.large)
+                    Button(m.callbackDeliveryInProgress ? "Opening…" : "Open link") { m.openPendingLink(in: a) }
+                        .buttonStyle(.borderedProminent).controlSize(.large)
+                        .disabled(m.callbackDeliveryInProgress)
                 } else {
                     Button(isUp ? "Show" : "Start") { m.startReportingErrors(a) }
                         .buttonStyle(.bordered).controlSize(.large).foregroundStyle(isUp ? Color.primary : Color.accentColor)
@@ -208,10 +210,15 @@ struct ContentView: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Choose an account below").font(.system(size: 16, weight: .bold))
-                    Text("A claude:// link is waiting for you.").font(.callout).opacity(0.9)
+                    Text(m.pendingCallbacks.count > 1
+                         ? "\(m.pendingCallbacks.count) callback links are queued."
+                         : "A claude:// link is waiting for you.")
+                        .font(.callout).opacity(0.9)
                 }
                 Spacer()
-                Button("Cancel") { m.pendingLink = nil }.buttonStyle(.bordered).tint(.white).keyboardShortcut(.cancelAction)
+                Button("Cancel") { m.cancelPendingLink() }
+                    .buttonStyle(.bordered).tint(.white).keyboardShortcut(.cancelAction)
+                    .disabled(m.callbackDeliveryInProgress)
             }
             Text(verbatim: preview).font(.system(size: 11, design: .monospaced))
                 .lineLimit(1).truncationMode(.middle).help(Text(verbatim: preview))
