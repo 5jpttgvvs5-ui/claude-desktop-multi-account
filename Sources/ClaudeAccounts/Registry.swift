@@ -39,8 +39,11 @@ func log(_ message: String) {
     // Never persist a callback URL: authentication material may appear in any URL component.
     guard message.range(of: "claude:", options: .caseInsensitive) == nil else { return }
     let fm = FileManager.default
+    guard (try? fm.destinationOfSymbolicLink(atPath: Paths.root)) == nil else { return }
     try? fm.createDirectory(atPath: Paths.root, withIntermediateDirectories: true,
                             attributes: [.posixPermissions: 0o700])
+    try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: Paths.root)
+    guard (try? fm.destinationOfSymbolicLink(atPath: Paths.log)) == nil else { return }
     let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm:ss"
     let line = "\(f.string(from: Date())) \(message)\n"
     if let h = FileHandle(forWritingAtPath: Paths.log) {
@@ -66,8 +69,11 @@ enum Registry {
 
     static func save(_ accounts: [Account]) {
         let fm = FileManager.default
+        guard (try? fm.destinationOfSymbolicLink(atPath: Paths.root)) == nil,
+              (try? fm.destinationOfSymbolicLink(atPath: Paths.registry)) == nil else { return }
         try? fm.createDirectory(atPath: Paths.root, withIntermediateDirectories: true,
                                 attributes: [.posixPermissions: 0o700])
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: Paths.root)
         let text = accounts.map { "\($0.name)\t\($0.dataDir ?? "-")\t\($0.appPath)\n" }.joined()
         try? text.write(toFile: Paths.registry, atomically: true, encoding: .utf8)
         try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: Paths.registry)

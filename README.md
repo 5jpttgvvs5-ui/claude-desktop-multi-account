@@ -42,9 +42,9 @@ The local build is ad-hoc signed. macOS may require you to open it from Finder u
 
 1. Keep your current Claude Desktop profile working. Launch **Claude Multi Account**.
 2. Give that existing sign-in a profile name (for example, `personal`).
-3. Choose **Add account** for each additional profile. Start the new profile once and complete its sign-in.
-4. Before starting another sign-in, enable **Ask which account for links** in the manager.
-5. When macOS sends a `claude://` callback, choose the profile that initiated that sign-in.
+3. Choose **Add account** to create the second profile, but do not start its sign-in yet.
+4. Enable **Ask which account for links** in the manager **before** starting the new profile's sign-in.
+5. Start the second profile and complete sign-in in the browser. When macOS sends the `claude://` callback, choose the second profile.
 
 Do not assume the callback was routed correctly just because the browser says sign-in completed. Confirm inside the selected Claude window that the expected account is signed in, then confirm the original profile remains signed in.
 

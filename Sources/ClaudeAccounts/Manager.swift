@@ -323,24 +323,50 @@ final class Manager: ObservableObject {
     /// Router on: this app owns claude:// and a small LaunchAgent re-claims it after Claude's startup re-registration.
     func setRouting(_ on: Bool) {
         let uid = String(getuid())
+        let fm = FileManager.default
         retireLegacyAgent(uid)
         if on {
-            let exe = Bundle.main.executablePath ?? ""
+            guard let exe = Bundle.main.executablePath else {
+                error = "Could not locate the manager app executable."
+                return
+            }
             let plist: [String: Any] = [
                 "Label": Paths.agentLabel, "ProgramArguments": [exe, "--claim"],
                 "WatchPaths": [Paths.launchServicesPrefs], "ThrottleInterval": 5]
-            try? FileManager.default.createDirectory(atPath: (Paths.agentPlist as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-            (plist as NSDictionary).write(toFile: Paths.agentPlist, atomically: true)
-            LSRegisterURL(Bundle.main.bundleURL as CFURL, true)
-            LSSetDefaultHandlerForURLScheme("claude" as CFString, selfID as CFString)
-            run("/bin/launchctl", ["bootout", "gui/\(uid)/\(Paths.agentLabel)"])
-            run("/bin/launchctl", ["bootstrap", "gui/\(uid)", Paths.agentPlist])
-            log("routing on")
+            do {
+                try fm.createDirectory(atPath: (Paths.agentPlist as NSString).deletingLastPathComponent,
+                                       withIntermediateDirectories: true,
+                                       attributes: [.posixPermissions: 0o700])
+                guard (plist as NSDictionary).write(toFile: Paths.agentPlist, atomically: true) else {
+                    throw AppError(message: "Could not write the URL routing LaunchAgent.")
+                }
+                try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: Paths.agentPlist)
+                LSRegisterURL(Bundle.main.bundleURL as CFURL, true)
+                let status = LSSetDefaultHandlerForURLScheme("claude" as CFString, selfID as CFString)
+                guard status == noErr else {
+                    try? fm.removeItem(atPath: Paths.agentPlist)
+                    throw AppError(message: "macOS rejected the callback handler registration (\(status)).")
+                }
+                _ = run("/bin/launchctl", ["bootout", "gui/\(uid)/\(Paths.agentLabel)"])
+                let loaded = run("/bin/launchctl", ["bootstrap", "gui/\(uid)", Paths.agentPlist])
+                guard loaded.status == 0 else {
+                    _ = LSSetDefaultHandlerForURLScheme("claude" as CFString, Paths.claudeBundleID as CFString)
+                    try? fm.removeItem(atPath: Paths.agentPlist)
+                    throw AppError(message: "macOS could not activate the URL routing LaunchAgent.")
+                }
+                log("routing on")
+            } catch {
+                self.error = error.localizedDescription
+            }
         } else {
-            run("/bin/launchctl", ["bootout", "gui/\(uid)/\(Paths.agentLabel)"])
-            try? FileManager.default.removeItem(atPath: Paths.agentPlist)
-            LSSetDefaultHandlerForURLScheme("claude" as CFString, Paths.claudeBundleID as CFString)
-            log("routing off")
+            _ = run("/bin/launchctl", ["bootout", "gui/\(uid)/\(Paths.agentLabel)"])
+            try? fm.removeItem(atPath: Paths.agentPlist)
+            let status = LSSetDefaultHandlerForURLScheme("claude" as CFString, Paths.claudeBundleID as CFString)
+            if status == noErr {
+                log("routing off")
+            } else {
+                error = "macOS could not restore Claude Desktop as the callback handler (\(status))."
+            }
         }
         refresh()
     }
