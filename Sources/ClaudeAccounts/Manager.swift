@@ -42,15 +42,13 @@ final class Manager: ObservableObject {
 
     private func processes() -> [ClaudeProcess] { ProcessInspector.claudeProcesses() }
 
-    private func isMainClaudeProcess(_ process: ClaudeProcess) -> Bool {
-        !process.arguments.contains(where: { $0 == "--type" || $0.hasPrefix("--type=") })
-    }
-
     private func pid(of account: Account, in processes: [ClaudeProcess]) -> Int? {
         let expected = URL(fileURLWithPath: account.appPath + "/Contents/MacOS/Claude").standardizedFileURL.path
         return processes.first { process in
-            guard process.executablePath == expected, isMainClaudeProcess(process) else { return false }
-            switch ClaudeLaunchArguments.profileDirectory(in: process.arguments) {
+            guard process.executablePath == expected,
+                  let arguments = process.arguments,
+                  !arguments.contains(where: { $0 == "--type" || $0.hasPrefix("--type=") }) else { return false }
+            switch ClaudeLaunchArguments.profileDirectory(in: arguments) {
             case .missing: return account.dataDir == nil
             case .value(let directory):
                 guard let expectedDirectory = account.dataDir else { return false }
@@ -65,9 +63,12 @@ final class Manager: ObservableObject {
     private func dirUsers(_ directory: String) -> [Int] {
         let expected = URL(fileURLWithPath: directory).standardizedFileURL.path
         return processes().filter { process in
-            guard isMainClaudeProcess(process),
-                  process.executablePath.hasSuffix("/Contents/MacOS/Claude") else { return false }
-            guard case .value(let actual) = ClaudeLaunchArguments.profileDirectory(in: process.arguments) else {
+            guard process.executablePath.hasSuffix("/Contents/MacOS/Claude") else { return false }
+            // If argv cannot be inspected, fail closed: do not start another profile while a
+            // potentially conflicting Claude main process is visible.
+            guard let arguments = process.arguments else { return true }
+            guard !arguments.contains(where: { $0 == "--type" || $0.hasPrefix("--type=") }) else { return false }
+            guard case .value(let actual) = ClaudeLaunchArguments.profileDirectory(in: arguments) else {
                 return false
             }
             return URL(fileURLWithPath: actual).standardizedFileURL.path == expected

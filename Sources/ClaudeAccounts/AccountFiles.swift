@@ -25,7 +25,8 @@ enum AccountFiles {
               info["CFBundleIdentifier"] as? String == "app.claude.multimanager.account.\(a.name)",
               info["app.claude.multimanager.managed"] as? Bool == true,
               info["CFBundleExecutable"] as? String == "launch",
-              FileManager.default.fileExists(atPath: executable) else { return false }
+              let script = try? String(contentsOfFile: executable, encoding: .utf8),
+              script == "#!/bin/sh\nexec /usr/bin/open \"claudeaccounts://launch/\(a.name)\"\n" else { return false }
         return true
     }
 

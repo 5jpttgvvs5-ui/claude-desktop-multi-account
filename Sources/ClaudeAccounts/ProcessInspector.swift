@@ -4,7 +4,7 @@ import Foundation
 struct ClaudeProcess {
     let pid: Int
     let executablePath: String
-    let arguments: [String]
+    let arguments: [String]?
 }
 
 enum ClaudeProfileArgument: Equatable {
@@ -60,9 +60,8 @@ enum ProcessInspector {
 
         return pids.compactMap { pid in
             guard let path = executablePath(for: pid),
-                  path.hasSuffix("/Contents/MacOS/Claude"),
-                  let arguments = processArguments(for: pid) else { return nil }
-            return ClaudeProcess(pid: Int(pid), executablePath: path, arguments: arguments)
+                  path.hasSuffix("/Contents/MacOS/Claude") else { return nil }
+            return ClaudeProcess(pid: Int(pid), executablePath: path, arguments: processArguments(for: pid))
         }
     }
 

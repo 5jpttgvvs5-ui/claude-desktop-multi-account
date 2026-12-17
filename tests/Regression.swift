@@ -25,7 +25,8 @@ struct Regression {
         try mkdir(data)
         func makeManagedLauncher(_ path: String, _ name: String) throws {
             try mkdir(path + "/Contents/MacOS")
-            try "launcher".write(toFile: path + "/Contents/MacOS/launch", atomically: true, encoding: .utf8)
+            let launchScript = "#!/bin/sh\nexec /usr/bin/open \"claudeaccounts://launch/\(name)\"\n"
+            try launchScript.write(toFile: path + "/Contents/MacOS/launch", atomically: true, encoding: .utf8)
             let info: [String: Any] = [
                 "CFBundleIdentifier": "app.claude.multimanager.account.\(name)",
                 "app.claude.multimanager.managed": true,
