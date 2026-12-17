@@ -70,6 +70,28 @@ struct Regression {
         precondition(callbackPreview(URL(string: "claude://name:secret@login:123/opaque-secret?token=secret")!) == "claude://login/…")
         precondition(callbackPreview(URL(string: "https://example.com/callback?token=secret")!) == "External link")
 
+        let spacedPath = "/Users/test/Claude Profiles/work account"
+        precondition(ClaudeLaunchArguments.profileDirectory(in: ["Claude", "--user-data-dir=\(spacedPath)"]) == .value(spacedPath))
+        precondition(ClaudeLaunchArguments.profileDirectory(in: ["Claude", "--user-data-dir", spacedPath]) == .value(spacedPath))
+        precondition(ClaudeLaunchArguments.profileDirectory(in: ["Claude"]) == .missing)
+        precondition(ClaudeLaunchArguments.profileDirectory(in: ["Claude", "--user-data-dir="]) == .invalid)
+        precondition(ClaudeLaunchArguments.profileDirectory(in: ["Claude", "--user-data-dir=a", "--user-data-dir=b"]) == .invalid)
+
+        var queue = CallbackQueue(capacity: 2, lifetime: 60)
+        let callbackA = URL(string: "claude://login/callback?code=first")!
+        let callbackB = URL(string: "claude://login/callback?code=second")!
+        let now = Date(timeIntervalSince1970: 100)
+        precondition(queue.enqueue(callbackA, now: now) == .added)
+        precondition(queue.enqueue(callbackA, now: now.addingTimeInterval(1)) == .duplicate)
+        precondition(queue.enqueue(callbackB, now: now.addingTimeInterval(2)) == .added)
+        precondition(queue.items.count == 2 && queue.items.first?.url == callbackA)
+        precondition(queue.enqueue(URL(string: "https://example.com")!, now: now) == .notClaudeURL)
+        precondition(queue.enqueue(URL(string: "claude://login/third")!, now: now) == .full)
+        queue.removeFirst()
+        precondition(queue.items.first?.url == callbackB)
+        queue.expire(now: now.addingTimeInterval(100))
+        precondition(queue.items.isEmpty)
+
         let testKey = Data(repeating: 0x5a, count: 32)
         let sample = Data("synthetic profile payload".utf8)
         let sealed = try ProfileBackup.encrypt(sample, keyData: testKey, accountName: "work")
