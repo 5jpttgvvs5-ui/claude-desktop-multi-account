@@ -66,7 +66,7 @@ enum ProcessInspector {
     }
 
     private static func executablePath(for pid: Int32) -> String? {
-        var buffer = [CChar](repeating: 0, count: Int(PROC_PIDPATHINFO_MAXSIZE))
+        var buffer = [CChar](repeating: 0, count: 4096) // 4 * MAXPATHLEN on macOS
         let length = buffer.withUnsafeMutableBufferPointer { storage in
             proc_pidpath(pid, storage.baseAddress, UInt32(storage.count))
         }
