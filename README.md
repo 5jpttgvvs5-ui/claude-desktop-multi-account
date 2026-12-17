@@ -1,0 +1,72 @@
+# Claude Desktop Multi Account
+
+An experimental macOS profile manager for running multiple Claude Desktop sign-ins side by side, with an account chooser for `claude://` callbacks.
+
+> **Unofficial project.** Not affiliated with, endorsed by, or supported by Anthropic. “Claude” is a trademark of Anthropic.
+
+## Important status
+
+The core routing problem is real: macOS can deliver a `claude://` callback to the first registered Claude instance rather than the instance that initiated sign-in. See [Anthropic issue #98549](https://github.com/anthropics/claude-code/issues/98549).
+
+This project uses separate Claude app copies and separate `--user-data-dir` folders, then offers a chooser before handing a callback to the selected app copy. **A successful live second-account sign-in has not yet been verified on the target Mac and installed Claude Desktop release.** Treat this build as experimental. Keep your existing signed-in Claude profile intact until you have tested a second account successfully.
+
+## What it is designed to do
+
+- Keep each account in a separate Claude data directory.
+- Use an independent copy of `Claude.app` for each additional profile.
+- Detect when an account's data directory is already in use, rather than deliberately opening the same profile twice.
+- Optionally register this app as the `claude://` URL handler and ask which account should receive a callback.
+- Keep callback URLs in memory for delivery; show a redacted preview and never write the full URL to the log.
+- Preserve account data when removing an account entry. Removing a profile removes only app/launcher copies managed by this tool; it does not delete the account's Claude data directory.
+
+## Requirements
+
+- macOS 13 or later.
+- Claude Desktop installed at `/Applications/Claude.app` or `~/Applications/Claude.app`.
+- Xcode Command Line Tools with Swift 5.9 or later.
+
+The app uses macOS frameworks only. It does not need API keys, a Claude API token, or a third-party package manager.
+
+## Build
+
+From the repository root:
+
+```sh
+scripts/build-app.sh
+open "build/Claude Multi Account.app"
+```
+
+The local build is ad-hoc signed. macOS may require you to open it from Finder using Control-click → Open the first time. This is a developer build, not an Apple-notarized release.
+
+## First-run walkthrough
+
+1. Keep your current Claude Desktop profile working. Launch **Claude Multi Account**.
+2. Give that existing sign-in a profile name (for example, `personal`).
+3. Choose **Add account** for each additional profile. Start the new profile once and complete its sign-in.
+4. Before starting another sign-in, enable **Ask which account for links** in the manager.
+5. When macOS sends a `claude://` callback, choose the profile that initiated that sign-in.
+
+Do not assume the callback was routed correctly just because the browser says sign-in completed. Confirm inside the selected Claude window that the expected account is signed in, then confirm the original profile remains signed in.
+
+## Data and privacy
+
+- Account data stays in the local Claude data folders under `~/Library/Application Support/`.
+- The manager stores a small local account registry and operational log under `~/Library/Application Support/claude-multi-account/`.
+- The manager does not read, export, or upload Claude cookies, tokens, browser storage, or account databases.
+- Full `claude://` URLs can contain authentication material. The app keeps the pending URL in memory only, redacts the preview, and does not log URL contents.
+- The LaunchAgent is installed only when URL routing is enabled. Turn routing off in the app to restore Claude Desktop as the URL handler and remove the manager's LaunchAgent.
+
+## Known limitations and risks
+
+- Claude Desktop's handling of `--user-data-dir`, app-copy identity, and custom URL callbacks may change between releases.
+- An in-app Claude auto-update may relaunch a copy without retaining its profile argument. Verify every update before relying on it.
+- Multiple Claude windows may share the same Dock icon.
+- Live verification of simultaneous sign-in, callback delivery, and account isolation remains a required manual test on macOS. See [docs/VERIFICATION.md](docs/VERIFICATION.md).
+
+## Security
+
+Do not open an issue containing a real callback URL, access token, cookie, or personal Claude profile data. Use a redacted reproduction instead. See [SECURITY.md](SECURITY.md).
+
+## Attribution and license
+
+This project is a modified derivative of [claude-accounts](https://github.com/tschannik/claude-accounts), originally published under the MIT License. The upstream copyright and license notice are retained in [LICENSE](LICENSE). Project-specific changes are maintained in this repository.
