@@ -35,7 +35,7 @@ The manager can improve routing interception and profile checks, but it cannot g
 
 - Multiple windows may share one Dock icon.
 - App-copy refresh and external app updates need clear user messaging.
-- The current branch has no completed, encrypted profile backup/restore workflow. Do not copy profile folders into unencrypted archives or publish them.
+- Encrypted profile backup/restore is implemented with AES-GCM, an account-name-bound authentication context, and a Keychain-held device-only key. Automated tests cover round-trip encryption, wrong-account rejection, and tamper detection. End-to-end ditto archive/restore still requires macOS validation.
 - A successful compile does not prove account separation or OAuth correctness.
 
 ## Security and privacy controls

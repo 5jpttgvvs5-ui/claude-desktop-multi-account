@@ -69,7 +69,7 @@ Do not assume the callback was routed correctly just because the browser says si
 
 ## Backups
 
-Use an account's menu to create or restore an encrypted `.cmabackup` file. The AES-256 key is stored in the current macOS user's Keychain with device-only accessibility; the backup file itself contains only AES-GCM authenticated ciphertext. This design is intended for recovery on the same Mac and macOS user account. Losing the Keychain item means the backup cannot be decrypted. The app never uploads backups. Restore is refused while the profile is running, rejects symbolic links in the archive, and moves the existing profile to a unique rollback directory before replacing it.
+Use an account's menu to create or restore an encrypted `.cmabackup` file. The AES-256 key is stored in the current macOS user's Keychain with device-only accessibility; the backup file itself contains only AES-GCM authenticated ciphertext bound to the profile name. A backup cannot be restored into a differently named profile. This design is intended for recovery on the same Mac and macOS user account. Losing the Keychain item means the backup cannot be decrypted. The app never uploads backups. Restore is refused while the profile is running, rejects symbolic links in the archive, and moves the existing profile to a unique rollback directory before replacing it.
 
 ## Security
 

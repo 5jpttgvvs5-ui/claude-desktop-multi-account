@@ -50,22 +50,28 @@ enum ProfileBackup {
                (try? fm.destinationOfSymbolicLink(atPath: target.path)) == nil
     }
 
-    static func encrypt(_ plaintext: Data, keyData: Data) throws -> Data {
-        guard keyData.count == 32 else { throw ProfileBackupError.invalidBackup }
-        let sealed = try AES.GCM.seal(plaintext, using: SymmetricKey(data: keyData))
+    static func encrypt(_ plaintext: Data, keyData: Data, accountName: String) throws -> Data {
+        guard keyData.count == 32, Registry.validName(accountName) else {
+            throw ProfileBackupError.invalidBackup
+        }
+        let context = Data(accountName.utf8)
+        let sealed = try AES.GCM.seal(plaintext, using: SymmetricKey(data: keyData),
+                                      authenticating: context)
         guard let combined = sealed.combined else { throw ProfileBackupError.invalidBackup }
         var output = magic
         output.append(combined)
         return output
     }
 
-    static func decrypt(_ backup: Data, keyData: Data) throws -> Data {
-        guard keyData.count == 32, backup.starts(with: magic), backup.count > magic.count else {
+    static func decrypt(_ backup: Data, keyData: Data, accountName: String) throws -> Data {
+        guard keyData.count == 32, Registry.validName(accountName),
+              backup.starts(with: magic), backup.count > magic.count else {
             throw ProfileBackupError.invalidBackup
         }
         do {
             let box = try AES.GCM.SealedBox(combined: Data(backup.dropFirst(magic.count)))
-            return try AES.GCM.open(box, using: SymmetricKey(data: keyData))
+            return try AES.GCM.open(box, using: SymmetricKey(data: keyData),
+                                    authenticating: Data(accountName.utf8))
         } catch {
             throw ProfileBackupError.invalidBackup
         }
@@ -78,6 +84,7 @@ enum ProfileBackup {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: profileDirectory, isDirectory: &isDirectory),
               isDirectory.boolValue else { throw ProfileBackupError.profileMissing }
+        try rejectSymbolicLinks(in: URL(fileURLWithPath: profileDirectory, isDirectory: true))
 
         let scratch = FileManager.default.temporaryDirectory
             .appendingPathComponent("claude-multi-account-backup-\(UUID().uuidString)", isDirectory: true)
@@ -87,9 +94,10 @@ enum ProfileBackup {
 
         let archive = scratch.appendingPathComponent("profile.zip")
         try runDitto(["-c", "-k", "--sequesterRsrc", "--keepParent", profileDirectory, archive.path])
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: archive.path)
         let archiveData = try Data(contentsOf: archive)
         guard archiveData.count <= maxArchiveBytes else { throw ProfileBackupError.archiveTooLarge }
-        let encrypted = try encrypt(archiveData, keyData: loadOrCreateKey())
+        let encrypted = try encrypt(archiveData, keyData: loadOrCreateKey(), accountName: account.name)
         try encrypted.write(to: destination, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
     }
@@ -106,7 +114,7 @@ enum ProfileBackup {
             throw ProfileBackupError.archiveTooLarge
         }
         let backup = try Data(contentsOf: source)
-        let plaintext = try decrypt(backup, keyData: loadOrCreateKey())
+        let plaintext = try decrypt(backup, keyData: loadOrCreateKey(), accountName: account.name)
         guard plaintext.count <= maxArchiveBytes else { throw ProfileBackupError.archiveTooLarge }
 
         let scratch = FileManager.default.temporaryDirectory
@@ -118,6 +126,7 @@ enum ProfileBackup {
         let archive = scratch.appendingPathComponent("profile.zip")
         let extraction = scratch.appendingPathComponent("extracted", isDirectory: true)
         try plaintext.write(to: archive, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: archive.path)
         try FileManager.default.createDirectory(at: extraction, withIntermediateDirectories: true,
                                                  attributes: [.posixPermissions: 0o700])
         try runDitto(["-x", "-k", archive.path, extraction.path])

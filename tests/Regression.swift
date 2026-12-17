@@ -72,14 +72,18 @@ struct Regression {
 
         let testKey = Data(repeating: 0x5a, count: 32)
         let sample = Data("synthetic profile payload".utf8)
-        let sealed = try ProfileBackup.encrypt(sample, keyData: testKey)
+        let sealed = try ProfileBackup.encrypt(sample, keyData: testKey, accountName: "work")
         precondition(sealed != sample && !sealed.isEmpty)
-        let opened = try ProfileBackup.decrypt(sealed, keyData: testKey)
+        let opened = try ProfileBackup.decrypt(sealed, keyData: testKey, accountName: "work")
         precondition(opened == sample)
+        do {
+            _ = try ProfileBackup.decrypt(sealed, keyData: testKey, accountName: "personal")
+            preconditionFailure("Backup was decrypted for the wrong account.")
+        } catch { }
         var corrupt = sealed
         corrupt[corrupt.count - 1] ^= 0x01
         do {
-            _ = try ProfileBackup.decrypt(corrupt, keyData: testKey)
+            _ = try ProfileBackup.decrypt(corrupt, keyData: testKey, accountName: "work")
             preconditionFailure("Tampered backup unexpectedly decrypted.")
         } catch { }
 
