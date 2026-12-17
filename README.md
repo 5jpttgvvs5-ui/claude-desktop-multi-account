@@ -20,6 +20,7 @@ This project uses separate Claude app copies and separate `--user-data-dir` fold
 - Inspect Claude executable paths and argv through macOS process APIs rather than parsing the human-readable command column from `ps`.
 - Keep callback URLs in memory for delivery; show a redacted preview and never write the full URL to the log.
 - Preserve account data when removing an account entry. Removing a profile removes only app/launcher copies managed by this tool; it does not delete the account's Claude data directory.
+- Offer user-selected profile backups encrypted with AES-GCM. The encryption key is held in the current macOS user's Keychain; backups are intended to be restored on the same Mac/user Keychain.
 
 ## Requirements
 
@@ -65,6 +66,10 @@ Do not assume the callback was routed correctly just because the browser says si
 - macOS accepting an `NSWorkspace.open` request does not prove that Claude consumed the callback in the selected profile. This still requires a real two-account test.
 - Multiple Claude windows may share the same Dock icon.
 - Live verification of simultaneous sign-in, callback delivery, and account isolation remains a required manual test on macOS. See [docs/VERIFICATION.md](docs/VERIFICATION.md).
+
+## Backups
+
+Use an account's menu to create or restore an encrypted `.cmabackup` file. The AES-256 key is stored in the current macOS user's Keychain with device-only accessibility; the backup file itself contains only AES-GCM authenticated ciphertext. This design is intended for recovery on the same Mac and macOS user account. Losing the Keychain item means the backup cannot be decrypted. The app never uploads backups. Restore is refused while the profile is running, rejects symbolic links in the archive, and moves the existing profile to a unique rollback directory before replacing it.
 
 ## Security
 

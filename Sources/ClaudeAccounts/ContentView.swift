@@ -172,6 +172,8 @@ struct ContentView: View {
                         let dir = a.dataDir ?? Paths.appSupport + "/Claude"
                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: dir)])
                     }
+                    Button("Back up profile…") { m.backupProfile(a) }
+                    Button("Restore profile…", role: .destructive) { m.restoreProfile(a) }
                     Divider()
                     Button("Remove account…", role: .destructive) { m.remove(a) }
                 } label: { Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold)).frame(width: 26, height: 26) }

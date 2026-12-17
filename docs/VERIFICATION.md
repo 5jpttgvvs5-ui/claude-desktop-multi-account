@@ -20,6 +20,7 @@ This document separates source-level checks from tests that must run on a real m
 - Pending callbacks now use an in-memory FIFO with deduplication, capacity limits, expiry, cancellation, and retry retention after a failed dispatch.
 - Account launcher deletion/replacement now requires a project marker and matching bundle identifier. Unmarked launchers are left untouched.
 - URL routing stores the previous registered handler and attempts to restore it when routing is disabled or LaunchAgent startup fails.
+- Profile backups use AES-GCM with a Keychain-held, device-only key. Unit coverage exercises encryption/decryption and tamper detection; the complete archive/restore workflow still needs macOS validation.
 
 ## Not yet verified
 

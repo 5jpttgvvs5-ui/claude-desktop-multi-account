@@ -70,6 +70,19 @@ struct Regression {
         precondition(callbackPreview(URL(string: "claude://name:secret@login:123/opaque-secret?token=secret")!) == "claude://login/…")
         precondition(callbackPreview(URL(string: "https://example.com/callback?token=secret")!) == "External link")
 
+        let testKey = Data(repeating: 0x5a, count: 32)
+        let sample = Data("synthetic profile payload".utf8)
+        let sealed = try ProfileBackup.encrypt(sample, keyData: testKey)
+        precondition(sealed != sample && !sealed.isEmpty)
+        let opened = try ProfileBackup.decrypt(sealed, keyData: testKey)
+        precondition(opened == sample)
+        var corrupt = sealed
+        corrupt[corrupt.count - 1] ^= 0x01
+        do {
+            _ = try ProfileBackup.decrypt(corrupt, keyData: testKey)
+            preconditionFailure("Tampered backup unexpectedly decrypted.")
+        } catch { }
+
         log("link received")
         log("link received: claude://login/callback?code=private-query#private-fragment")
         log("deliver to work: CLAUDE:private-path")

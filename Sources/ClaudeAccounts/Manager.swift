@@ -1,6 +1,7 @@
 import AppKit
 import CoreServices
 import Darwin
+import UniformTypeIdentifiers
 
 struct AppError: LocalizedError {
     let message: String
@@ -241,6 +242,67 @@ final class Manager: ObservableObject {
     }
 
     private func pidNow(_ a: Account) -> Int? { pid(of: a, in: processes()) }
+
+    private func profileIsRunning(_ account: Account) -> Bool {
+        let current = processes().filter { $0.executablePath.hasSuffix("/Contents/MacOS/Claude") }
+        if account.dataDir != nil {
+            return !dirUsers(ProfileBackup.dataDirectory(for: account)).isEmpty
+        }
+        // Unknown argv is treated as a possible default-profile process, so backup/restore fails closed.
+        return current.contains { process in
+            guard let args = process.arguments else { return true }
+            guard !args.contains(where: { $0 == "--type" || $0.hasPrefix("--type=") }) else { return false }
+            return ClaudeLaunchArguments.profileDirectory(in: args) == .missing
+        }
+    }
+
+    func backupProfile(_ account: Account) {
+        refresh()
+        guard !profileIsRunning(account) else {
+            error = "Quit \(account.name) before backing up its profile."
+            return
+        }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "Claude-\(account.name)-backup.cmabackup"
+        panel.allowedContentTypes = [UTType(filenameExtension: "cmabackup") ?? .data]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        do {
+            try ProfileBackup.createBackup(
+                profileDirectory: ProfileBackup.dataDirectory(for: account),
+                account: account,
+                destination: destination
+            )
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func restoreProfile(_ account: Account) {
+        refresh()
+        guard !profileIsRunning(account) else {
+            error = "Quit \(account.name) before restoring its profile."
+            return
+        }
+        let confirmation = NSAlert()
+        confirmation.messageText = "Restore \(account.name)'s Claude profile?"
+        confirmation.informativeText = "The current profile folder will be moved to a separate rollback folder. Restore is allowed only while Claude is stopped."
+        confirmation.addButton(withTitle: "Continue")
+        confirmation.addButton(withTitle: "Cancel")
+        guard confirmation.runModal() == .alertFirstButtonReturn else { return }
+
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "cmabackup") ?? .data]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let source = panel.url else { return }
+        do {
+            try ProfileBackup.restoreBackup(
+                from: source,
+                profileDirectory: ProfileBackup.dataDirectory(for: account),
+                account: account
+            )
+        } catch { self.error = error.localizedDescription }
+    }
 
     // MARK: accounts
 
