@@ -1,0 +1,22 @@
+name: macOS CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - name: Run regression tests
+        run: bash tests/regression.sh
+      - name: Build universal macOS app
+        run: scripts/build-app.sh
+      - name: Verify app signature
+        run: codesign --verify --deep --strict "build/Claude Multi Account.app"
