@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 import Security
 
@@ -85,6 +86,158 @@ enum ProfileBackup {
             }
         }
         return total
+    }
+
+    private static let scratchOwnerName = ".cma-owner"
+
+    private static func makeScratchDirectory(prefix: String, parent: URL) throws -> URL {
+        let fm = FileManager.default
+        let parentPath = parent.standardizedFileURL.path
+        guard (try? fm.destinationOfSymbolicLink(atPath: parentPath)) == nil,
+              (try? fm.attributesOfItem(atPath: parentPath)[.type] as? FileAttributeType) == .typeDirectory else {
+            throw ProfileBackupError.invalidTarget
+        }
+        let directory = parent.appendingPathComponent(prefix + UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: directory, withIntermediateDirectories: false,
+                               attributes: [.posixPermissions: 0o700])
+        let owner = directory.appendingPathComponent(scratchOwnerName)
+        let ownerData = Data(String(getpid()).utf8)
+        guard fm.createFile(atPath: owner.path, contents: ownerData,
+                            attributes: [.posixPermissions: 0o600]) else {
+            try? fm.removeItem(at: directory)
+            throw ProfileBackupError.operationFailed("Could not mark the private scratch directory owner.")
+        }
+        return directory
+    }
+
+    private static func processIsAlive(_ pid: Int32, currentPID: Int32) -> Bool {
+        if pid == currentPID { return true }
+        if kill(pid, 0) == 0 { return true }
+        return errno != ESRCH
+    }
+
+    /// Remove only UUID-named scratch folders created by this app whose owner process has exited.
+    /// File deletion is best-effort cleanup, not a guaranteed physical wipe on SSD/APFS.
+    static func cleanupOrphanedScratchDirectories(
+        temporaryDirectory: URL = FileManager.default.temporaryDirectory,
+        profileParent: String = Paths.appSupport,
+        currentPID: Int32 = getpid()
+    ) -> [String] {
+        let fm = FileManager.default
+        let roots: [(URL, String)] = [
+            (temporaryDirectory.standardizedFileURL, "claude-multi-account-backup-"),
+            (URL(fileURLWithPath: profileParent, isDirectory: true).standardizedFileURL, ".claude-restore-")
+        ]
+        var removed: [String] = []
+        for (root, prefix) in roots {
+            guard (try? fm.destinationOfSymbolicLink(atPath: root.path)) == nil,
+                  let rootAttributes = try? fm.attributesOfItem(atPath: root.path),
+                  (rootAttributes[.type] as? FileAttributeType) == .typeDirectory,
+                  let children = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else {
+                continue
+            }
+            for child in children {
+                let name = child.lastPathComponent
+                guard name.hasPrefix(prefix),
+                      UUID(uuidString: String(name.dropFirst(prefix.count))) != nil,
+                      child.deletingLastPathComponent().standardizedFileURL.path == root.path,
+                      (try? fm.destinationOfSymbolicLink(atPath: child.path)) == nil,
+                      let attributes = try? fm.attributesOfItem(atPath: child.path),
+                      (attributes[.type] as? FileAttributeType) == .typeDirectory else {
+                    continue
+                }
+                let ownerPath = child.appendingPathComponent(scratchOwnerName).path
+                if (try? fm.destinationOfSymbolicLink(atPath: ownerPath)) != nil { continue }
+                if fm.fileExists(atPath: ownerPath) {
+                    guard let ownerAttributes = try? fm.attributesOfItem(atPath: ownerPath),
+                          (ownerAttributes[.type] as? FileAttributeType) == .typeRegular,
+                          ((ownerAttributes[.size] as? NSNumber)?.intValue ?? Int.max) <= 16,
+                          let ownerText = try? String(contentsOfFile: ownerPath, encoding: .utf8),
+                          let ownerPID = Int32(ownerText.trimmingCharacters(in: .whitespacesAndNewlines)),
+                          ownerPID > 0 else { continue }
+                    if processIsAlive(ownerPID, currentPID: currentPID) { continue }
+                }
+                do {
+                    try fm.removeItem(at: child)
+                    removed.append(name)
+                } catch {
+                    // Keep the path for manual inspection rather than broadening cleanup.
+                }
+            }
+        }
+        return removed
+    }
+
+    /// Recover a profile moved aside by restore if the process stopped between the two renames.
+    /// Existing rollback folders are preserved whenever the target profile already exists.
+    static func recoverInterruptedRestores(
+        accounts: [Account],
+        profileParent: String = Paths.appSupport,
+        processes suppliedProcesses: [ClaudeProcess]? = nil
+    ) -> [String] {
+        let fm = FileManager.default
+        let parent = URL(fileURLWithPath: profileParent, isDirectory: true).standardizedFileURL
+        guard (try? fm.destinationOfSymbolicLink(atPath: parent.path)) == nil,
+              let parentAttributes = try? fm.attributesOfItem(atPath: parent.path),
+              (parentAttributes[.type] as? FileAttributeType) == .typeDirectory else {
+            return ["Profile restore recovery skipped: the profile parent directory is not safe."]
+        }
+        let processes: [ClaudeProcess]
+        if let suppliedProcesses {
+            processes = suppliedProcesses
+        } else {
+            do { processes = try ProcessInspector.claudeProcesses() }
+            catch { return ["Profile restore recovery skipped because Claude process state is unavailable."] }
+        }
+        var messages: [String] = []
+        for account in accounts where Registry.validName(account.name) {
+            let expectedName = account.dataDir == nil ? "Claude" : "Claude-" + account.name
+            let target = URL(fileURLWithPath: account.dataDir ?? parent.appendingPathComponent(expectedName).path, isDirectory: true)
+                .standardizedFileURL
+            guard target.deletingLastPathComponent().path == parent.path, target.lastPathComponent == expectedName,
+                  (try? fm.destinationOfSymbolicLink(atPath: target.path)) == nil else {
+                messages.append("Restore recovery skipped for \(account.name): profile path validation failed.")
+                continue
+            }
+            if fm.fileExists(atPath: target.path) { continue }
+            guard let children = try? fm.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil) else {
+                messages.append("Restore recovery skipped for \(account.name): profile directory could not be listed.")
+                continue
+            }
+            let prefix = expectedName + ".pre-restore-"
+            let candidates = children.filter {
+                let name = $0.lastPathComponent
+                return name.hasPrefix(prefix) &&
+                       UUID(uuidString: String(name.dropFirst(prefix.count))) != nil &&
+                       $0.deletingLastPathComponent().standardizedFileURL.path == parent.path &&
+                       (try? fm.destinationOfSymbolicLink(atPath: $0.path)) == nil &&
+                       ((try? fm.attributesOfItem(atPath: $0.path)[.type] as? FileAttributeType) == .typeDirectory)
+            }
+            guard candidates.count == 1, let rollback = candidates.first else {
+                if candidates.count > 1 {
+                    messages.append("Restore recovery skipped for \(account.name): multiple rollback folders need manual selection.")
+                }
+                continue
+            }
+            let dataDirectory = target.path
+            let executable = account.appPath + "/Contents/MacOS/Claude"
+            let processConflict = processes.contains {
+                ProcessInspector.hasMisconfiguredProfileArgument(
+                    $0, executablePath: executable, dataDirectory: dataDirectory
+                ) || ProcessInspector.mayBeUsingProfile($0, dataDirectory: dataDirectory)
+            }
+            guard !processConflict else {
+                messages.append("Restore recovery skipped for \(account.name): a Claude process may be using this profile.")
+                continue
+            }
+            do {
+                try fm.moveItem(at: rollback, to: target)
+                messages.append("Recovered the previous \(account.name) profile after an interrupted restore.")
+            } catch {
+                messages.append("Could not recover the previous \(account.name) profile automatically; its rollback folder was preserved.")
+            }
+        }
+        return messages
     }
 
     private static func zipUInt16(_ data: Data, _ offset: Int) -> UInt16? {
@@ -374,10 +527,10 @@ enum ProfileBackup {
         try rejectSymbolicLinks(in: profileURL)
         _ = try sizeOfRegularFiles(in: profileURL)
 
-        let scratch = FileManager.default.temporaryDirectory
-            .appendingPathComponent("claude-multi-account-backup-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true,
-                                                 attributes: [.posixPermissions: 0o700])
+        let scratch = try makeScratchDirectory(
+            prefix: "claude-multi-account-backup-",
+            parent: FileManager.default.temporaryDirectory
+        )
         defer { try? FileManager.default.removeItem(at: scratch) }
 
         let archive = scratch.appendingPathComponent("profile.zip")
@@ -418,10 +571,10 @@ enum ProfileBackup {
         // Keep extraction on the profile's volume so the final directory swap is a same-volume rename.
         let parent = (profileDirectory as NSString).deletingLastPathComponent
         try FileManager.default.createDirectory(atPath: parent, withIntermediateDirectories: true)
-        let scratch = URL(fileURLWithPath: parent, isDirectory: true)
-            .appendingPathComponent(".claude-restore-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false,
-                                                 attributes: [.posixPermissions: 0o700])
+        let scratch = try makeScratchDirectory(
+            prefix: ".claude-restore-",
+            parent: URL(fileURLWithPath: parent, isDirectory: true)
+        )
         defer { try? FileManager.default.removeItem(at: scratch) }
 
         let archive = scratch.appendingPathComponent("profile.zip")
