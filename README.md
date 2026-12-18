@@ -14,7 +14,8 @@ This project uses separate Claude app copies and separate `--user-data-dir` fold
 
 - Keep each account in a separate Claude data directory.
 - Use an independent copy of `Claude.app` for each additional profile.
-- Perform app cloning and profile backup/restore work off the main UI thread, with per-profile progress state and conflicting actions disabled while busy.
+- Perform app cloning, account removal, and profile backup/restore work off the main UI thread, with per-profile progress state and conflicting actions disabled while busy.
+- Run a conservative startup recovery pass for interrupted app-copy, launcher, profile-restore, and temporary-scratch operations; ambiguous or unowned paths are left untouched.
 - Detect when an account's data directory is already in use, rather than deliberately opening the same profile twice.
 - Optionally register this app as the `claude://` URL handler and ask which account should receive a callback.
 - Queue multiple pending callbacks in memory, deduplicate identical pending links, and keep a failed dispatch available for retry.
@@ -74,7 +75,7 @@ This release manages Claude Desktop profiles only. It does not yet create or man
 - A successful direct-PID Apple Event send does not prove that Claude consumed the callback or completed OAuth. The manager now keeps the callback queued until the user confirms the account in Claude; this is an explicit human check, not an independent acknowledgement from Claude.
 - If process enumeration, executable-path inspection, or Claude argv inspection fails, the app reports the state as unavailable and blocks launch, removal, backup, and restore rather than assuming no Claude process is running.
 - Multiple Claude windows may share the same Dock icon.
-- Abrupt termination is not fully crash-recovered: clone/launcher/restore swaps do not yet have a durable recovery journal, and backup/restore may leave plaintext scratch files if the manager or Mac stops unexpectedly. See [SECURITY.md](SECURITY.md); do not test forced termination with the only working profile.
+- Abrupt termination is handled by best-effort startup reconciliation, not a durable transaction journal. A single verified rollback may be restored and marked scratch folders owned by an exited process may be removed; ambiguous or unmarked paths are left untouched. Filesystem deletion is not a guaranteed secure erase on APFS/SSD, so plaintext scratch remnants may still exist in snapshots or storage-level history. See [SECURITY.md](SECURITY.md); test forced termination only with disposable profiles.
 - Live verification of simultaneous sign-in, callback delivery, and account isolation remains a required manual test on macOS. See [docs/VERIFICATION.md](docs/VERIFICATION.md).
 
 ## Backups
