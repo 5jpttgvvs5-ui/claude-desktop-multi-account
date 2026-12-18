@@ -221,16 +221,14 @@ final class Manager: ObservableObject {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
             }
             try validateAppPath(account)
-            guard pidNow(account) != nil else {
+            guard let targetPID = pidNow(account) else {
                 throw AppError(message: "\(account.name) is no longer running with its expected profile.")
             }
             log("deliver to \(account.name)")
-            let configuration = NSWorkspace.OpenConfiguration()
             do {
-                try await NSWorkspace.shared.open([url], withApplicationAt: URL(fileURLWithPath: account.appPath),
-                                                  configuration: configuration)
+                try ClaudeAppleEventDispatcher.send(url, to: pid_t(targetPID))
             } catch {
-                throw AppError(message: "macOS could not open the callback in \(account.name).")
+                throw AppError(message: "macOS could not send the sign-in link directly to \(account.name). Allow Claude Multi Account to control Claude in System Settings → Privacy & Security → Automation, then retry.")
             }
             refresh()
             return true

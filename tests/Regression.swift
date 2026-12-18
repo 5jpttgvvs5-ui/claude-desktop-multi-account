@@ -1,3 +1,6 @@
+import AppKit
+import CoreServices
+import Darwin
 import Foundation
 
 @main
@@ -91,6 +94,19 @@ struct Regression {
         precondition(queue.items.first?.url == callbackB)
         queue.expire(now: now.addingTimeInterval(100))
         precondition(queue.items.isEmpty)
+
+        // Verify the standard GURL event is addressed to a kernel process ID,
+        // not to an app bundle identifier that Launch Services could resolve elsewhere.
+        let eventURL = URL(string: "claude://login/callback?code=synthetic")!
+        let urlEvent = try ClaudeAppleEventDispatcher.makeURLAppleEvent(eventURL, processIdentifier: pid_t(getpid()))
+        precondition(urlEvent.eventClass == AEEventClass(kInternetEventClass))
+        precondition(urlEvent.eventID == AEEventID(kAEGetURL))
+        precondition(urlEvent.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue == eventURL.absoluteString)
+        precondition(urlEvent.attributeDescriptor(forKeyword: AEKeyword(keyAddressAttr))?.descriptorType == DescType(typeKernelProcessID))
+        do {
+            _ = try ClaudeAppleEventDispatcher.makeURLAppleEvent(URL(string: "https://example.com")!, processIdentifier: pid_t(getpid()))
+            preconditionFailure("A non-Claude URL was accepted for direct callback dispatch.")
+        } catch { }
 
         let testKey = Data(repeating: 0x5a, count: 32)
         let sample = Data("synthetic profile payload".utf8)
