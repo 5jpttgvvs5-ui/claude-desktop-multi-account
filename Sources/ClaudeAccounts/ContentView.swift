@@ -136,6 +136,8 @@ struct ContentView: View {
 
     private var bubbleText: String {
         let n = m.accounts.count, up = m.running.count
+        if m.startupRecoveryInProgress { return "Checking for interrupted file operations…" }
+        if let warning = m.startupRecoveryWarning { return warning }
         if let account = m.callbackAwaitingConfirmationFor { return "Check Claude: did sign-in finish in \(account)?" }
         if m.processInspectionUnavailable { return m.processInspectionWarning ?? "I can't safely verify which Claude profiles are running." }
         if m.pendingLink != nil { return "Which account should open this link?" }
