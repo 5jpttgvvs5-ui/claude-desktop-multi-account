@@ -12,7 +12,7 @@ Never include any of the following in a GitHub issue, pull request, screenshot, 
 - Unencrypted copies of a profile backup.
 - Personal account names or local filesystem paths, unless redacted and strictly necessary.
 
-The optional backup feature encrypts its archive with AES-GCM and stores its 256-bit key in the current macOS user's Keychain using device-only accessibility. Backups are not portable to another Mac unless the Keychain secret is securely migrated through a separately supported process.
+The optional backup feature encrypts its archive with AES-GCM and stores its 256-bit key in the current macOS user's Keychain using device-only accessibility. To restore a backup on another Mac, export the existing key as a `.cmakey` recovery-key file on the original Mac and import it on the destination Mac before restoring. The recovery-key file contains the raw 256-bit key in Base64 and is sensitive plaintext key material: anyone with both the key file and its matching backup can decrypt the profile, including session data. Store the key separately from the backup and transfer it through a private channel.
 
 Callback URLs can contain credentials in paths as well as query strings and fragments. The UI therefore shows only a redacted scheme/host preview, and the logger rejects messages containing a `claude:` URL.
 
