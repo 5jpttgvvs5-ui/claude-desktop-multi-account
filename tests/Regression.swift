@@ -88,8 +88,14 @@ struct Regression {
 
         let processLines = try ProcessInspector.parseProcessList(" 123 /Applications/Claude.app/Contents/MacOS/Claude\n 456 Claude Helper\n")
         precondition(processLines.count == 2 && processLines[0].pid == 123)
-        let emptyProcessLines = try ProcessInspector.parseProcessList(" ")
-        precondition(emptyProcessLines.isEmpty)
+        do {
+            _ = try ProcessInspector.parseProcessList(" ")
+            preconditionFailure("An empty process listing was accepted as a successful query.")
+        } catch { }
+        do {
+            _ = try ProcessInspector.parseProcessList("not-a-process-row")
+            preconditionFailure("A malformed process listing was accepted.")
+        } catch { }
 
         let syntheticMain = ClaudeProcess(pid: 123, executablePath: "/Applications/Claude.app/Contents/MacOS/Claude",
                                           arguments: ["Claude", "--user-data-dir=/Users/test/profile"])

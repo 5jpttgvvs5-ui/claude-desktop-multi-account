@@ -12,10 +12,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor in
             let m = Manager.shared
             for url in urls {
-                switch url.scheme {
+                switch url.scheme?.lowercased() {
                 case "claude": m.route(url)
                 case "claudeaccounts": // claudeaccounts://launch/<name>, from the per-account launcher apps
-                    if url.host == "launch", let a = m.accounts.first(where: { $0.name == url.lastPathComponent }) {
+                    if url.host?.lowercased() == "launch", let a = m.accounts.first(where: { $0.name == url.lastPathComponent }) {
                         m.startReportingErrors(a)
                     }
                 default: break

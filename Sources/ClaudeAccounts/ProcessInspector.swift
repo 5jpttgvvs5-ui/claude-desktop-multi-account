@@ -81,10 +81,12 @@ enum ProcessInspector {
         var result: [ClaudeProcess] = []
         for item in listings where isClaudeCandidate(item.command) {
             guard let path = executablePath(for: item.pid) else {
+                if processHasExited(item.pid) { continue }
                 throw ProcessInspectionError.identityUnavailable(item.pid)
             }
             guard path.hasSuffix("/Contents/MacOS/Claude") else { continue }
             guard let args = processArguments(for: item.pid) else {
+                if processHasExited(item.pid) { continue }
                 throw ProcessInspectionError.argumentsUnavailable(item.pid)
             }
             result.append(ClaudeProcess(pid: Int(item.pid), executablePath: path, arguments: args))
@@ -93,19 +95,27 @@ enum ProcessInspector {
     }
 
     static func parseProcessList(_ text: String) throws -> [ProcessListing] {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw ProcessInspectionError.malformedProcessList }
         var result: [ProcessListing] = []
-        for rawLine in text.split(separator: "\n", omittingEmptySubsequences: true) {
+        for rawLine in trimmed.split(separator: "\n", omittingEmptySubsequences: true) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
-            guard let boundary = line.firstIndex(where: \.isWhitespace) else { continue }
-            guard let pid = Int32(line[..<boundary]), pid > 0 else { continue }
+            guard let boundary = line.firstIndex(where: \.isWhitespace),
+                  let pid = Int32(line[..<boundary]), pid > 0 else {
+                throw ProcessInspectionError.malformedProcessList
+            }
             let command = line[boundary...].trimmingCharacters(in: .whitespaces)
-            guard !command.isEmpty else { continue }
+            guard !command.isEmpty else { throw ProcessInspectionError.malformedProcessList }
             result.append(ProcessListing(pid: pid, command: command))
         }
-        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && result.isEmpty {
-            throw ProcessInspectionError.malformedProcessList
-        }
+        guard !result.isEmpty else { throw ProcessInspectionError.malformedProcessList }
         return result
+    }
+
+    /// Ignore only a process that disappeared during inspection; other failures stay fail-closed.
+    private static func processHasExited(_ pid: Int32) -> Bool {
+        if kill(pid, 0) == 0 { return false }
+        return errno == ESRCH
     }
 
     private static func isClaudeCandidate(_ command: String) -> Bool {

@@ -121,6 +121,7 @@ final class Manager: ObservableObject {
         var movedCurrent = false
         var installedNew = false
         guard run("/bin/cp", ["-Rc", src, temporary]).status == 0 else {
+            try? fm.removeItem(atPath: temporary)
             throw AppError(message: "Could not clone Claude.app.")
         }
         do {
@@ -293,6 +294,10 @@ final class Manager: ObservableObject {
                     try ClaudeAppleEventDispatcher.send(url, to: pid_t(targetPID))
                 }.value
                 _ = NSRunningApplication(processIdentifier: pid_t(targetPID))?.activate(options: [])
+            } catch let error as AppError {
+                throw error
+            } catch let error as ProcessInspectionError {
+                throw AppError(message: error.localizedDescription)
             } catch {
                 throw AppError(message: "macOS could not send the sign-in link directly to \(account.name). Allow Claude Multi Account to control Claude in System Settings → Privacy & Security → Automation, then retry.")
             }

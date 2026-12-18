@@ -37,8 +37,8 @@ enum ProfileBackup {
     private static let keychainService = "app.claude.multimanager.profile-backup.v1"
     private static let keychainAccount = "local-aes-256-key"
     // CryptoKit AES.GCM is one-shot here; cap sizes rather than risking an unbounded RAM spike.
-    private static let maxArchiveBytes = 1 * 1024 * 1024 * 1024
-    private static let maxExpandedProfileBytes: Int64 = 4 * 1024 * 1024 * 1024
+    private static let maxArchiveBytes = 512 * 1024 * 1024
+    private static let maxExpandedProfileBytes: Int64 = 2 * 1024 * 1024 * 1024
 
     static func dataDirectory(for account: Account) -> String {
         account.dataDir ?? (Paths.appSupport + "/Claude")
