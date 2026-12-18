@@ -632,8 +632,11 @@ final class Manager: ObservableObject {
     /// Removes the account entry, its copy of Claude.app and its launcher. The data folder (the sign-in) is kept.
     func remove(_ account: Account) {
         guard !startupRecoveryInProgress else { error = "Startup recovery is still running. Try again in a moment."; return }
-        guard profileOperations[account.name] == nil,
-              callbackAwaitingConfirmationFor != account.name else {
+        guard profileOperations[account.name] == nil else {
+            error = "Wait for the current operation on \(account.name) to finish before removing it."
+            return
+        }
+        guard callbackAwaitingConfirmationFor != account.name else {
             error = "Finish or discard the pending sign-in for \(account.name) before removing it."
             return
         }
@@ -663,10 +666,13 @@ final class Manager: ObservableObject {
                         // Recheck immediately before deleting the bundle; the first snapshot
                         // may be stale after the UI confirmation and menu interaction.
                         let latest = try ProcessInspector.claudeProcesses()
+                        let executable = account.appPath + "/Contents/MacOS/Claude"
                         guard !latest.contains(where: {
-                            ProcessInspector.mayBeUsingProfile($0, dataDirectory: directory)
+                            ProcessInspector.hasMisconfiguredProfileArgument(
+                                $0, executablePath: executable, dataDirectory: directory
+                            ) || ProcessInspector.mayBeUsingProfile($0, dataDirectory: directory)
                         }) else {
-                            throw AppError(message: "A Claude process started while removal was being prepared. The app copy was left untouched.")
+                            throw AppError(message: "A Claude process started or lost its profile arguments while removal was being prepared. The app copy was left untouched.")
                         }
                         try AccountFiles.remove(account)
                     }.value
