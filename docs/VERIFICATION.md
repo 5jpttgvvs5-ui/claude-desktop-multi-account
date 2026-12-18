@@ -31,18 +31,28 @@ This document separates source-level checks from tests that must run on a real m
 - URL routing stores the previous registered handler and attempts to restore it when routing is disabled or LaunchAgent startup fails.
 - Profile backups use AES-GCM with a Keychain-held, device-only key and bind encrypted data to the profile name. Unit coverage exercises encryption/decryption, cross-account rejection, and tamper detection; the complete archive/restore workflow still needs macOS validation.
 
+## Verified on GitHub Actions
+
+- [x] Latest hardening head `e6567b5f5295cf8387570be2b68366d75c1e9e0a` passed the macOS regression test.
+- [x] The same head built the universal macOS app for arm64 and x86_64.
+- [x] The same head passed app signature verification.
+- [x] CI run [50356422587](https://github.com/5jpttgvvs5-ui/claude-desktop-multi-account/actions/runs/50356422587) completed successfully on 2026-12-18.
+
 ## Not yet verified
 
-These checks require a macOS runner or the target Mac:
+These checks still require the target Mac with Claude Desktop installed. CI success does not substitute for them.
 
-- [x] GitHub Actions macOS regression test passed on the latest fully verified commit before the current hardening changes.
-- [x] Universal arm64/x86_64 app build and signature verification passed on the same verified commit.
-- [ ] Current hardening head passes regression tests, universal build, and signature verification.
 - [ ] App launches on macOS 13+ with Claude Desktop installed.
 - [ ] Two Claude windows run simultaneously with distinct data directories.
 - [ ] A second-account browser sign-in callback opens the account chooser.
 - [ ] Choosing the second profile completes sign-in in the second profile.
 - [ ] The original profile remains signed in after the second sign-in.
 - [ ] Restart, Claude auto-update, and manager restart preserve correct profile routing.
+- [ ] Disabling routing restores the previous URL handler on the target Mac.
+- [ ] Encrypted backup, restore, and cross-Mac recovery-key migration pass on real macOS installations.
 
 **No live OAuth sign-in test has been performed by this repository authoring session.** Do not treat the app as production-ready until the manual checks above pass on the Claude Desktop version you use.
+
+## ChatGPT provider status
+
+ChatGPT desktop profile isolation is not implemented in this release. It requires a separate provider adapter and separate authentication/data directories; Claude's callback routing and `--user-data-dir` handling are not evidence that ChatGPT will isolate correctly. See the planned provider design before attempting multi-profile use.
