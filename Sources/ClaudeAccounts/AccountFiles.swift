@@ -85,14 +85,34 @@ enum AccountFiles {
     static func recoverInterruptedChanges(
         for accounts: [Account],
         root: String = Paths.root,
-        launchers: String = Paths.launchers
+        launchers: String = Paths.launchers,
+        processes suppliedProcesses: [ClaudeProcess]? = nil
     ) -> [String] {
         let fm = FileManager.default
         guard !isLink(root), !isLink(root + "/apps"), !isLink(launchers) else {
             return ["App-copy and launcher recovery skipped because a managed parent path is redirected."]
         }
+        let processSnapshot: [ClaudeProcess]
+        if let suppliedProcesses {
+            processSnapshot = suppliedProcesses
+        } else {
+            do { processSnapshot = try ProcessInspector.claudeProcesses() }
+            catch { return ["App-copy recovery skipped because Claude process state is unavailable."] }
+        }
         var messages: [String] = []
-        for account in accounts where Registry.validName(account.name) && account.dataDir != nil {
+        var accountByName = Dictionary(uniqueKeysWithValues: accounts.filter { Registry.validName($0.name) }.map { ($0.name, $0) })
+        let appsRoot = root + "/apps"
+        if isDirectory(appsRoot), let folders = try? fm.contentsOfDirectory(atPath: appsRoot) {
+            for name in folders where Registry.validName(name) && accountByName[name] == nil {
+                accountByName[name] = Account(
+                    name: name,
+                    dataDir: Paths.appSupport + "/Claude-" + name,
+                    appPath: appsRoot + "/" + name + "/Claude.app"
+                )
+            }
+        }
+        let recoveryAccounts = Array(accountByName.values)
+        for account in recoveryAccounts where Registry.validName(account.name) && account.dataDir != nil {
             let parent = root + "/apps/" + account.name
             guard isDirectory(parent) else { continue }
             let destination = account.appPath
@@ -103,6 +123,16 @@ enum AccountFiles {
             let previous = transactionCandidates(parent: parent, prefix: ".Claude-", suffix: ".previous")
                 .filter { isClaudeBundle(at: $0) }
             let staging = transactionCandidates(parent: parent, prefix: ".Claude-", suffix: ".new")
+            let profileDirectory = account.dataDir ?? (Paths.appSupport + "/Claude")
+            let executablePaths = [destination] + previous + staging
+            let processConflict = processSnapshot.contains { process in
+                executablePaths.contains(where: { process.executablePath.hasPrefix($0 + "/Contents/") }) ||
+                ProcessInspector.mayBeUsingProfile(process, dataDirectory: profileDirectory)
+            }
+            guard !processConflict else {
+                messages.append("App-copy recovery skipped for \\(account.name): a Claude process may still be using its app or profile.")
+                continue
+            }
 
             if !fm.fileExists(atPath: destination) {
                 if previous.count == 1, let rollback = previous.first {
@@ -121,7 +151,7 @@ enum AccountFiles {
             }
 
             if isClaudeBundle(at: destination) {
-                for rollback in previous {
+                for rollback in previous where fm.fileExists(atPath: rollback) {
                     do { try fm.removeItem(atPath: rollback) }
                     catch { messages.append("Could not remove an obsolete Claude rollback copy for \(account.name).") }
                 }
@@ -132,7 +162,7 @@ enum AccountFiles {
             }
         }
 
-        for account in accounts where Registry.validName(account.name) {
+        for account in recoveryAccounts where Registry.validName(account.name) {
             let destination = launchers + "/Claude " + account.name + ".app"
             let prefix = ".Claude-\(account.name)-"
             let previous = transactionCandidates(parent: launchers, prefix: prefix, suffix: ".previous.app")
@@ -160,11 +190,11 @@ enum AccountFiles {
                 continue
             }
             if isManagedLauncherAt(account, app: destination) {
-                for rollback in previous {
+                for rollback in previous where fm.fileExists(atPath: rollback) {
                     do { try fm.removeItem(atPath: rollback) }
                     catch { messages.append("Could not remove an obsolete launcher rollback for \(account.name).") }
                 }
-                for item in staging where isManagedLauncherAt(account, app: item) {
+                for item in staging {
                     do { try fm.removeItem(atPath: item) }
                     catch { messages.append("Could not remove an abandoned launcher staging bundle for \(account.name).") }
                 }
