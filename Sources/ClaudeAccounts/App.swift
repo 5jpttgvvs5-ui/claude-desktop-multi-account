@@ -2,6 +2,7 @@ import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Task { @MainActor in Manager.shared.recoverInterruptedOperations() }
         // SwiftUI rebuilds the menu bar now and then; hide the unneeded Edit and View menus again each time.
         NotificationCenter.default.addObserver(forName: NSApplication.didUpdateNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { hideUnneededMenus() }
