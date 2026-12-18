@@ -261,7 +261,8 @@ struct Regression {
             return archive
         }
         let validZip = syntheticZip(name: "Claude-work/", unixMode: 0x41ed)
-        precondition(try ProfileBackup.validateZipArchive(validZip, expectedRoot: "Claude-work") == 0)
+        let validatedZipSize = try ProfileBackup.validateZipArchive(validZip, expectedRoot: "Claude-work")
+        precondition(validatedZipSize == 0)
         do {
             _ = try ProfileBackup.validateZipArchive(
                 syntheticZip(name: "Claude-work/../escape.txt", unixMode: 0x81a4), expectedRoot: "Claude-work"
