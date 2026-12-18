@@ -76,7 +76,7 @@ Use an account's menu to create or restore an encrypted .cmabackup file. The AES
 
 For migration, export a .cmakey recovery-key file from the original Mac, transfer it through a private channel, and import it on the new Mac before restoring the backup. The recovery-key file contains the raw 256-bit decryption key in Base64: anyone who obtains both the key file and a backup can decrypt the profile, including session data. Store the key separately from backups. Import refuses to replace an existing Keychain key so earlier backups remain recoverable. If the Keychain item is lost before exporting a recovery key, the old backups cannot be recovered.
 
-Restore rechecks that Claude is stopped, rejects symbolic links, validates the expected archive root, and keeps the previous profile in a same-volume rollback directory. This release caps archives at 1 GiB and expanded profiles at 4 GiB because CryptoKit AES-GCM is a one-shot operation; larger profiles are rejected to bound memory use. A profile backup contains local Claude data and may include authentication/session material, so store it as carefully as the live profile. The app never uploads backups.
+Restore rechecks that Claude is stopped, rejects symbolic links, validates the expected archive root, and keeps the previous profile in a same-volume rollback directory. This release caps archives at 512 MiB and expanded profiles at 2 GiB because CryptoKit AES-GCM is a one-shot operation; larger profiles are rejected to bound memory use. A profile backup contains local Claude data and may include authentication/session material, so store it as carefully as the live profile. The app never uploads backups.
 
 ## Security
 
