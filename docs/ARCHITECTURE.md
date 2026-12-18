@@ -9,6 +9,7 @@
 - **URL routing:** when enabled, the manager registers for `claude://` and installs a per-user LaunchAgent that reclaims the scheme after Claude re-registers itself. The previous handler identifier is retained so disabling routing can restore it.
 - **Process inspection:** the manager enumerates candidate PIDs, uses `proc_pidpath` for executable identity, and reads argv with `KERN_PROCARGS2` so profile matching does not depend on parsing shell-quoted `ps` output.
 - **Pending callback queue:** callbacks remain in memory in FIFO order, with duplicate suppression, a queue limit, and expiry. A callback accepted by macOS remains queued until the user confirms the correct account is signed in, retries the send, or discards the callback.
+- **Backup recovery:** an optional .cmakey file contains a Base64 representation of the profile backup's 256-bit AES-GCM key. Import is allowed only when no backup key already exists in the current Keychain.
 - **Per-profile launchers:** small app bundles under `~/Applications/Claude Multi Account`.
 
 ## Sign-in callback flow
@@ -26,7 +27,7 @@
 
 - Claude profile directories are sensitive local state. The manager does not inspect their contents.
 - The callback URL is authentication-sensitive input. It is transient in-memory data and must never be copied into logs, analytics, screenshots or issues.
-- Profile backup files include local Claude profile data and may include session/authentication material. They are encrypted for the current Mac/user Keychain, but still must be stored as sensitive files.
+- Profile backup files include local Claude profile data and may include session/authentication material. They are AES-GCM encrypted. A separately exported recovery-key file is the raw decryption secret and must be stored separately from backups.
 - Registry entries are treated as untrusted metadata. Account names and managed app paths are validated before app-copy deletion or launch.
 - The manager's LaunchAgent runs with the current user's privileges and exists only while routing is enabled.
 

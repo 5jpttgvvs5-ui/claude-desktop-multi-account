@@ -17,7 +17,7 @@ The manager can improve routing interception and profile checks, but it cannot g
 
 ### High
 
-**Claude updater can lose profile launch context.** The manager does not control Claude's internal stealth-update/relaunch path. A copied bundle may still update itself or relaunch without the expected user-data directory. The app must not silently report the profile as running unless process inspection finds the expected executable and profile argument. Manual post-update verification remains mandatory.
+**Claude updater can lose profile launch context.** The manager cannot control Claude's internal updater. It now identifies a running managed app-copy process whose profile argument is missing, invalid, or points elsewhere; while that condition exists, it reports the state as unavailable and blocks launch, removal, backup, and restore. Manual post-update verification remains mandatory.
 
 **Process inspection must fail closed.** The hardening branch now treats failed `ps` enumeration, unreadable Claude executable paths, and unreadable Claude argv as an unavailable process snapshot. Launch, removal, backup, and restore stop rather than interpreting an incomplete snapshot as “no Claude process.” The UI displays the unknown state and disables risky controls.
 
@@ -35,7 +35,7 @@ The manager can improve routing interception and profile checks, but it cannot g
 
 - Multiple windows may share one Dock icon.
 - App-copy refresh and external app updates need clear user messaging.
-- Encrypted profile backup/restore uses AES-GCM, an account-name-bound authentication context, and a Keychain-held device-only key. Restore now refuses to create a new key when the original Keychain item is missing, checks that Claude is stopped before archive work and immediately before profile replacement, extracts on the target profile's volume, validates the expected top-level folder, and enforces 1 GiB compressed / 4 GiB expanded limits. CryptoKit is still one-shot; larger profiles require a future streaming-encryption implementation. Live archive/restore still needs macOS validation.
+- Encrypted profile backup/restore uses AES-GCM, an account-name-bound authentication context, and a Keychain-held device-only key. Optional recovery-key export/import enables migration to another Mac without replacing an existing key. The recovery-key file is raw key material and is as sensitive as the backup contents; users are warned to store it separately. Restore refuses to create a replacement key when the original is missing, checks that Claude is stopped before archive work and immediately before profile replacement, extracts on the target profile's volume, validates the expected top-level folder, and enforces 1 GiB compressed / 4 GiB expanded limits. CryptoKit is still one-shot; larger profiles require a future streaming-encryption implementation. Live archive/restore and key migration still need macOS validation.
 - A successful compile does not prove account separation or OAuth correctness.
 
 ## Security and privacy controls

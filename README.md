@@ -20,7 +20,7 @@ This project uses separate Claude app copies and separate `--user-data-dir` fold
 - Inspect Claude executable paths and argv through macOS process APIs rather than parsing the human-readable command column from `ps`.
 - Keep callback URLs in memory for delivery; show a redacted preview and never write the full URL to the log.
 - Preserve account data when removing an account entry. Removing a profile removes only app/launcher copies managed by this tool; it does not delete the account's Claude data directory.
-- Offer user-selected profile backups encrypted with AES-GCM. The encryption key is held in the current macOS user's Keychain; backups are intended to be restored on the same Mac/user Keychain.
+- Offer user-selected profile backups encrypted with AES-GCM. The encryption key is held in the current macOS user's Keychain; an optional recovery-key file supports migration to another Mac.
 
 ## Requirements
 
@@ -64,7 +64,7 @@ Do not assume the callback was routed correctly just because the browser says si
 ## Known limitations and risks
 
 - Claude Desktop's handling of `--user-data-dir`, app-copy identity, and custom URL callbacks may change between releases.
-- An in-app Claude auto-update may relaunch a copy without retaining its profile argument. The manager cannot patch Claude's updater; verify every update before relying on it.
+- An in-app Claude auto-update may relaunch a copy without retaining its profile argument. The manager detects a managed Claude process with missing or wrong profile arguments and blocks profile-sensitive operations, but it cannot repair Claude's updater.
 - A successful direct-PID Apple Event send does not prove that Claude consumed the callback or completed OAuth. The manager now keeps the callback queued until the user confirms the account in Claude; this is an explicit human check, not an independent acknowledgement from Claude.
 - If process enumeration, executable-path inspection, or Claude argv inspection fails, the app reports the state as unavailable and blocks launch, removal, backup, and restore rather than assuming no Claude process is running.
 - Multiple Claude windows may share the same Dock icon.
@@ -72,7 +72,11 @@ Do not assume the callback was routed correctly just because the browser says si
 
 ## Backups
 
-Use an account's menu to create or restore an encrypted `.cmabackup` file. The AES-256 key is stored in the current macOS user's Keychain with device-only accessibility; the backup file itself contains only AES-GCM authenticated ciphertext bound to the profile name. A backup cannot be restored into a differently named profile and is not portable to another Mac. Restore requires the original Keychain item, rechecks that Claude is stopped, rejects symbolic links, and keeps the previous profile in a same-volume rollback directory. This release caps archives at 1 GiB and expanded profiles at 4 GiB because its CryptoKit AES-GCM operation is one-shot; larger profiles are rejected to bound memory use. A profile backup contains local Claude data and may include authentication/session material, so store it as carefully as the live profile. The app never uploads backups.
+Use an account's menu to create or restore an encrypted .cmabackup file. The AES-256 key is held in the current macOS user's Keychain with device-only accessibility. Backups are bound to the profile name and cannot be restored under another account name.
+
+For migration, export a .cmakey recovery-key file from the original Mac, transfer it through a private channel, and import it on the new Mac before restoring the backup. The recovery-key file contains the raw 256-bit decryption key in Base64: anyone who obtains both the key file and a backup can decrypt the profile, including session data. Store the key separately from backups. Import refuses to replace an existing Keychain key so earlier backups remain recoverable. If the Keychain item is lost before exporting a recovery key, the old backups cannot be recovered.
+
+Restore rechecks that Claude is stopped, rejects symbolic links, validates the expected archive root, and keeps the previous profile in a same-volume rollback directory. This release caps archives at 1 GiB and expanded profiles at 4 GiB because CryptoKit AES-GCM is a one-shot operation; larger profiles are rejected to bound memory use. A profile backup contains local Claude data and may include authentication/session material, so store it as carefully as the live profile. The app never uploads backups.
 
 ## Security
 

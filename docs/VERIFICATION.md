@@ -22,6 +22,8 @@ This document separates source-level checks from tests that must run on a real m
 - Registry entries are validated against canonical per-account data and app paths; existing app copies must identify as Claude before they can be managed or removed.
 - Clone staging uses unique sibling paths so fixed `.new` / `.previous` filenames cannot overwrite unrelated user files.
 - Backup/restore rechecks process state, restores on the same volume, rejects missing Keychain keys without creating replacements, and enforces fixed archive/profile size ceilings.
+- Optional recovery-key export/import supports backup migration to another Mac. The recovery file is plaintext key material; users receive a warning, and import refuses to replace an existing Keychain key.
+- Managed Claude app copies that run without their configured --user-data-dir are detected as a possible updater regression, and profile-sensitive actions are blocked.
 - Account launcher deletion/replacement now requires a project marker and matching bundle identifier. Unmarked launchers are left untouched.
 - URL routing stores the previous registered handler and attempts to restore it when routing is disabled or LaunchAgent startup fails.
 - Profile backups use AES-GCM with a Keychain-held, device-only key and bind encrypted data to the profile name. Unit coverage exercises encryption/decryption, cross-account rejection, and tamper detection; the complete archive/restore workflow still needs macOS validation.
