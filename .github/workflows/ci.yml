@@ -8,6 +8,12 @@ on:
 permissions:
   contents: read
 
+# Keep only the newest macOS CI run for a branch. Push and PR events use the same
+# key, so queued runs for superseded commits do not accumulate.
+concurrency:
+  group: macos-ci-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
 jobs:
   test-and-build:
     runs-on: macos-latest
