@@ -632,8 +632,9 @@ final class Manager: ObservableObject {
     /// Removes the account entry, its copy of Claude.app and its launcher. The data folder (the sign-in) is kept.
     func remove(_ account: Account) {
         guard !startupRecoveryInProgress else { error = "Startup recovery is still running. Try again in a moment."; return }
-        guard profileOperations[account.name] == nil else {
-            error = "Wait for the current operation on \\(account.name) to finish before removing it."
+        guard profileOperations[account.name] == nil,
+              callbackAwaitingConfirmationFor != account.name else {
+            error = "Finish or discard the pending sign-in for \(account.name) before removing it."
             return
         }
         let snapshot: [ClaudeProcess]
@@ -647,7 +648,7 @@ final class Manager: ObservableObject {
 
         let directory = ProfileBackup.dataDirectory(for: account)
         if snapshot.contains(where: { ProcessInspector.mayBeUsingProfile($0, dataDirectory: directory) }) {
-            error = "Quit \\(account.name) before removing its app copy. The process check found a possible profile conflict."
+            error = "Quit \(account.name) before removing its app copy. The process check found a possible profile conflict."
             return
         }
         let hasAlias = accounts.contains {
@@ -672,7 +673,7 @@ final class Manager: ObservableObject {
                 }
                 self.accounts.removeAll { $0.name == account.name }
                 Registry.save(self.accounts)
-                log("removed \\(account.name)")
+                log("removed \(account.name)")
             } catch {
                 self.error = error.localizedDescription
             }
