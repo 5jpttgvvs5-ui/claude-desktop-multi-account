@@ -130,7 +130,7 @@ enum AccountFiles {
                 ProcessInspector.mayBeUsingProfile(process, dataDirectory: profileDirectory)
             }
             guard !processConflict else {
-                messages.append("App-copy recovery skipped for \\(account.name): a Claude process may still be using its app or profile.")
+                messages.append("App-copy recovery skipped for \(account.name): a Claude process may still be using its app or profile.")
                 continue
             }
 
