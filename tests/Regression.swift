@@ -241,8 +241,8 @@ struct Regression {
             profileParent: scratchProfiles,
             currentPID: Int32(getpid())
         )
-        precondition(cleanedScratch.contains(orphanBackupScratch.split(separator: "/").last.map(String.init)!))
-        precondition(cleanedScratch.contains(orphanRestoreScratch.split(separator: "/").last.map(String.init)!))
+        precondition(cleanedScratch.contains(URL(fileURLWithPath: orphanBackupScratch).lastPathComponent))
+        precondition(cleanedScratch.contains(URL(fileURLWithPath: orphanRestoreScratch).lastPathComponent))
         precondition(!exists(orphanBackupScratch) && !exists(orphanRestoreScratch))
         precondition(exists(activeBackupScratch))
 
