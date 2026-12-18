@@ -33,15 +33,25 @@ This document separates source-level checks from tests that must run on a real m
 
 ## Verified on GitHub Actions
 
-- [x] Hardening head `91c836b842b40a1a4cbeb111aaa848f44ab6f5b2` passed regression tests.
+- [x] Hardening head `617605aed303b205e2b91221559b2c5d39b08a61` passed regression tests.
 - [x] The same head built the universal macOS app for arm64 and x86_64.
 - [x] The same head passed app signature verification.
-- [x] CI run [50360427487](https://github.com/5jpttgvvs5-ui/claude-desktop-multi-account/actions/runs/50360427487) completed successfully on 2026-12-18.
-- [x] ChatGPT design-only head `f65eb814d8f984e82443265b18bade9797e5724d` passed the repository CI in [run 50359740568](https://github.com/5jpttgvvs5-ui/claude-desktop-multi-account/actions/runs/50359740568).
+- [x] CI run [50373828577](https://github.com/5jpttgvvs5-ui/claude-desktop-multi-account/actions/runs/50373828577) completed successfully on 2026-12-18.
+- [x] The ChatGPT provider design-only PR head `f65eb814d8f984e82443265b18bade9797e5724d` passed repository CI in [run 50359740568](https://github.com/5jpttgvvs5-ui/claude-desktop-multi-account/actions/runs/50359740568).
 
-## Not yet verified
+## Additional source-level hardening
 
-These checks still require the target Mac with the installed Claude Desktop release. CI success does not substitute for them.
+- ZIP restore now authenticates/decrypts the archive and validates its end-of-central-directory record, central-directory entries, local headers, entry offsets, file paths, entry types, symbolic-link attributes, duplicate names, and aggregate expanded size **before** invoking `ditto` extraction. ZIP path traversal, unsupported/special entries, malformed offsets, and expanded profiles above 2 GiB are rejected before extraction.
+- Regression tests create synthetic ZIP archives for a valid root, path traversal, symbolic-link entries, an expanded-size bomb, and a truncated archive.
+- Startup recovery now inspects project-owned UUID staging/rollback paths for Claude app copies and account launchers. It restores a single verified previous bundle when the target is missing, removes only verified stale project-owned staging/rollback items when a valid target exists, and leaves ambiguous, symlinked, unowned, or process-in-use paths untouched.
+- Startup recovery checks profile restore rollback folders and restores the sole unambiguous previous folder if the live target is missing and Claude process state is verifiably safe.
+- Backup/restore scratch directories carry a restrictive owner marker. Startup removes only marked directories whose recorded owner PID has exited; unmarked folders are deliberately retained to avoid races with another running manager instance.
+- App-copy deletion, backup, restore, and clone work run off the main UI thread with per-profile busy state. Callback dispatch reserves the selected profile until delivery ends; removal is disabled during callback dispatch and while the sign-in awaits user confirmation.
+- Account removal performs a fresh process check on the background worker immediately before deleting managed bundles and blocks if a process is using the profile or its expected `--user-data-dir` argument is missing/incorrect.
+
+## Not yet verified on the target Mac
+
+These checks still require the actual Mac and installed Claude Desktop release. CI success does not substitute for them.
 
 - [ ] App launches on macOS 13+ with Claude Desktop installed.
 - [ ] Two Claude windows run simultaneously with distinct data directories.
@@ -50,18 +60,18 @@ These checks still require the target Mac with the installed Claude Desktop rele
 - [ ] The original profile remains signed in after the second sign-in.
 - [ ] Restart, Claude auto-update, and manager restart preserve correct profile routing.
 - [ ] Disabling routing restores the previous URL handler on the target Mac.
-- [ ] Encrypted backup, restore, and cross-Mac recovery-key migration pass on real macOS installations.
-- [ ] Long clone/backup/restore operations keep the UI responsive and show accurate busy status.
+- [ ] A real `ditto`-generated encrypted backup restores successfully, and cross-Mac recovery-key migration works.
+- [ ] Abrupt termination during disposable-profile clone, launcher replacement, backup, and restore is recovered safely on next startup.
+- [ ] UI responsiveness and operation-state behavior are correct on the target Mac while deleting, cloning, backing up, restoring, and dispatching callbacks.
 
-**No live OAuth sign-in test has been performed by this repository authoring session.** Do not treat the app as production-ready until the manual checks above pass on the Claude Desktop version you use.
+**No live OAuth sign-in test has been performed by this repository authoring session.** Do not treat the app as production-ready until the target-Mac acceptance checks pass.
 
-## Residual crash-recovery risk
+## Remaining crash-recovery and archive limitations
 
-- App-copy cloning and launcher replacement use staging and rollback paths for ordinary reported failures, but there is no durable operation journal or startup recovery for a force quit, power loss, or system crash between filesystem moves. A hidden staging or rollback directory may remain, and a target app/launcher path may temporarily be absent.
-- Backup creation writes a plaintext ZIP archive into a private temporary directory before encryption. The directory/file permissions are restrictive and normal completion removes the scratch directory, but abrupt termination can leave that plaintext archive behind.
-- Restore temporarily writes decrypted archive data and extracted profile data to a private scratch directory. Normal completion removes it, but abrupt termination can leave sensitive unencrypted material behind. A crash after moving the current profile to its rollback path but before installing the restored profile can also leave the live profile path absent.
-- The current restore flow checks the expanded size after extraction, so a maliciously oversized compressed archive could consume disk space before rejection. Only restore backups created by this app and keep them private.
-- These are known limitations, not passing acceptance tests. Automatic journal-based recovery, secure orphan-scratch cleanup, and bounded extraction should be implemented before describing crash recovery as production-ready.
+- Recovery is best-effort filesystem reconciliation, not a durable transaction journal. It does not guarantee recovery from every possible crash point or concurrent external app updater. Ambiguous rollback sets, missing/unverified rollback bundles, failed process inspection, and unowned paths are intentionally left for manual inspection rather than guessed at.
+- If the process crashes in the narrow interval after creating a scratch directory but before writing its owner marker, that unmarked folder is intentionally retained. Marked scratch folders are deleted only after the recorded owner PID is confirmed absent.
+- Scratch cleanup uses filesystem deletion; APFS/SSD snapshots, copy-on-write blocks, backups, and wear-leveling mean this is **not** a guaranteed secure physical erase. A plaintext ZIP/decrypted restore archive can remain recoverable from filesystem-level remnants.
+- ZIP preflight validates the structures and expanded sizes before extraction, but actual `ditto` compatibility and the complete backup/restore flow still require a real macOS test. One-shot CryptoKit AES-GCM retains the 512 MiB compressed / 2 GiB expanded limits.
 
 ## ChatGPT provider status
 
