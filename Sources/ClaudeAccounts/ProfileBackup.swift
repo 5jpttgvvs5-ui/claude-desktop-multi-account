@@ -102,8 +102,9 @@ enum ProfileBackup {
     /// The archive is already authenticated by AES-GCM, but size and path checks still
     /// prevent an oversized or malformed archive from expanding onto disk.
     static func validateZipArchive(_ archive: Data, expectedRoot: String) throws -> Int64 {
-        guard Registry.validName(expectedRoot == "Claude" ? "Claude" : String(expectedRoot.dropFirst("Claude-".count))),
-              expectedRoot == "Claude" || expectedRoot.hasPrefix("Claude-"),
+        let profileName = expectedRoot == "Claude" ? "Claude" : String(expectedRoot.dropFirst("Claude-".count))
+        guard (expectedRoot == "Claude" || expectedRoot.hasPrefix("Claude-")),
+              Registry.validName(profileName),
               archive.count >= 22, archive.count <= maxArchiveBytes else {
             throw ProfileBackupError.invalidBackup
         }
@@ -140,6 +141,7 @@ enum ProfileBackup {
         var expandedTotal: Int64 = 0
         var seenNames = Set<String>()
         var seenLocalOffsets = Set<UInt32>()
+        var localRanges: [Range<Int>] = []
         var rootDirectoryFound = false
 
         for _ in 0..<Int(entryCount) {
@@ -236,6 +238,11 @@ enum ProfileBackup {
             guard payloadEnd64 <= UInt64(centralStart) else {
                 throw ProfileBackupError.invalidArchiveLayout
             }
+            let localRange = local..<Int(payloadEnd64)
+            guard !localRanges.contains(where: { localRange.lowerBound < $0.upperBound && $0.lowerBound < localRange.upperBound }) else {
+                throw ProfileBackupError.invalidArchiveLayout
+            }
+            localRanges.append(localRange)
             if (flags & 0x0008) == 0 {
                 guard localCRC == crc, localCompressed == compressedSize, localExpanded == expandedSize else {
                     throw ProfileBackupError.invalidArchiveLayout
