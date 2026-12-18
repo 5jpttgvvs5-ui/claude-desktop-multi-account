@@ -290,8 +290,7 @@ enum ProfileBackup {
               entryCount > 0, entryCount < 0xffff,
               centralSize != 0xffff_ffff, centralOffset != 0xffff_ffff,
               eocd + 22 + Int(commentLength) == archive.count,
-              UInt64(centralOffset) + UInt64(centralSize) == UInt64(eocd),
-              entryCount <= 100_000 else {
+              UInt64(centralOffset) + UInt64(centralSize) == UInt64(eocd) else {
             throw ProfileBackupError.invalidArchiveLayout
         }
 
