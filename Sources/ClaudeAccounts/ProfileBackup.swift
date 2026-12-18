@@ -87,6 +87,171 @@ enum ProfileBackup {
         return total
     }
 
+    private static func zipUInt16(_ data: Data, _ offset: Int) -> UInt16? {
+        guard offset >= 0, offset <= data.count - 2 else { return nil }
+        return UInt16(data[offset]) | (UInt16(data[offset + 1]) << 8)
+    }
+
+    private static func zipUInt32(_ data: Data, _ offset: Int) -> UInt32? {
+        guard offset >= 0, offset <= data.count - 4 else { return nil }
+        return UInt32(data[offset]) | (UInt32(data[offset + 1]) << 8) |
+               (UInt32(data[offset + 2]) << 16) | (UInt32(data[offset + 3]) << 24)
+    }
+
+    /// Validate the ZIP central directory and every local header before extraction.
+    /// The archive is already authenticated by AES-GCM, but size and path checks still
+    /// prevent an oversized or malformed archive from expanding onto disk.
+    static func validateZipArchive(_ archive: Data, expectedRoot: String) throws -> Int64 {
+        guard Registry.validName(expectedRoot == "Claude" ? "Claude" : String(expectedRoot.dropFirst("Claude-".count))),
+              expectedRoot == "Claude" || expectedRoot.hasPrefix("Claude-"),
+              archive.count >= 22, archive.count <= maxArchiveBytes else {
+            throw ProfileBackupError.invalidBackup
+        }
+
+        // EOCD may be followed by at most the maximum 16-bit ZIP comment.
+        let lowerBound = max(0, archive.count - 22 - 65_535)
+        var endOffset: Int?
+        for offset in stride(from: archive.count - 22, through: lowerBound, by: -1) {
+            if zipUInt32(archive, offset) == 0x06054b50 {
+                endOffset = offset
+                break
+            }
+        }
+        guard let eocd = endOffset,
+              let diskNumber = zipUInt16(archive, eocd + 4),
+              let centralDisk = zipUInt16(archive, eocd + 6),
+              let entriesOnDisk = zipUInt16(archive, eocd + 8),
+              let entryCount = zipUInt16(archive, eocd + 10),
+              let centralSize = zipUInt32(archive, eocd + 12),
+              let centralOffset = zipUInt32(archive, eocd + 16),
+              let commentLength = zipUInt16(archive, eocd + 20),
+              diskNumber == 0, centralDisk == 0, entriesOnDisk == entryCount,
+              entryCount > 0, entryCount < 0xffff,
+              centralSize != 0xffff_ffff, centralOffset != 0xffff_ffff,
+              eocd + 22 + Int(commentLength) == archive.count,
+              UInt64(centralOffset) + UInt64(centralSize) == UInt64(eocd),
+              entryCount <= 100_000 else {
+            throw ProfileBackupError.invalidArchiveLayout
+        }
+
+        let centralStart = Int(centralOffset)
+        let centralEnd = eocd
+        var cursor = centralStart
+        var expandedTotal: Int64 = 0
+        var seenNames = Set<String>()
+        var seenLocalOffsets = Set<UInt32>()
+        var rootDirectoryFound = false
+
+        for _ in 0..<Int(entryCount) {
+            guard cursor <= centralEnd - 46,
+                  zipUInt32(archive, cursor) == 0x02014b50,
+                  let madeBy = zipUInt16(archive, cursor + 4),
+                  let flags = zipUInt16(archive, cursor + 8),
+                  let method = zipUInt16(archive, cursor + 10),
+                  let crc = zipUInt32(archive, cursor + 16),
+                  let compressedSize = zipUInt32(archive, cursor + 20),
+                  let expandedSize = zipUInt32(archive, cursor + 24),
+                  let nameLength = zipUInt16(archive, cursor + 28),
+                  let extraLength = zipUInt16(archive, cursor + 30),
+                  let entryCommentLength = zipUInt16(archive, cursor + 32),
+                  let diskStart = zipUInt16(archive, cursor + 34),
+                  let externalAttributes = zipUInt32(archive, cursor + 38),
+                  let localOffset = zipUInt32(archive, cursor + 42),
+                  compressedSize != 0xffff_ffff, expandedSize != 0xffff_ffff,
+                  localOffset != 0xffff_ffff, diskStart == 0,
+                  (flags & 0x0001) == 0, (flags & 0x0040) == 0,
+                  method == 0 || method == 8 else {
+                throw ProfileBackupError.invalidArchiveLayout
+            }
+
+            let recordLength = 46 + Int(nameLength) + Int(extraLength) + Int(entryCommentLength)
+            guard recordLength <= centralEnd - cursor else {
+                throw ProfileBackupError.invalidArchiveLayout
+            }
+            let nameStart = cursor + 46
+            let rawName = archive.subdata(in: nameStart..<(nameStart + Int(nameLength)))
+            guard let name = String(data: rawName, encoding: .utf8),
+                  !name.isEmpty, !name.contains("\\0"), !name.contains("\\"),
+                  !name.hasPrefix("/"), !name.contains(":"),
+                  !name.contains("//") else {
+                throw ProfileBackupError.invalidArchiveLayout
+            }
+            let isDirectory = name.hasSuffix("/")
+            let components = name.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+            guard let first = components.first, first == expectedRoot,
+                  !components.contains(where: { $0 == "." || $0 == ".." || $0.isEmpty }),
+                  seenNames.insert(name).inserted else {
+                throw ProfileBackupError.invalidArchiveLayout
+            }
+            if components.count == 1 && isDirectory { rootDirectoryFound = true }
+
+            // Unix-hosted ZIPs encode the file type in the upper mode bits.
+            let hostOS = madeBy >> 8
+            if hostOS == 3 || hostOS == 19 {
+                let mode = UInt16((externalAttributes >> 16) & 0xffff)
+                let fileType = mode & 0xf000
+                if fileType == 0xa000 { throw ProfileBackupError.symbolicLinkInArchive }
+                guard fileType == 0 || fileType == 0x8000 || fileType == 0x4000 else {
+                    throw ProfileBackupError.invalidArchiveLayout
+                }
+                if fileType == 0x4000 && !isDirectory { throw ProfileBackupError.invalidArchiveLayout }
+                if fileType == 0x8000 && isDirectory { throw ProfileBackupError.invalidArchiveLayout }
+            }
+            if isDirectory && (compressedSize != 0 || expandedSize != 0) {
+                throw ProfileBackupError.invalidArchiveLayout
+            }
+
+            let (nextTotal, overflow) = expandedTotal.addingReportingOverflow(Int64(expandedSize))
+            guard !overflow, nextTotal <= maxExpandedProfileBytes else {
+                throw ProfileBackupError.archiveTooLarge
+            }
+            expandedTotal = nextTotal
+
+            // Verify the corresponding local header and make sure its payload ends
+            // before the central directory. This catches forged offsets and lengths.
+            guard seenLocalOffsets.insert(localOffset).inserted,
+                  UInt64(localOffset) < UInt64(centralOffset) else {
+                throw ProfileBackupError.invalidArchiveLayout
+            }
+            let local = Int(localOffset)
+            guard local <= centralStart - 30,
+                  zipUInt32(archive, local) == 0x04034b50,
+                  let localFlags = zipUInt16(archive, local + 6),
+                  let localMethod = zipUInt16(archive, local + 8),
+                  let localCRC = zipUInt32(archive, local + 14),
+                  let localCompressed = zipUInt32(archive, local + 18),
+                  let localExpanded = zipUInt32(archive, local + 22),
+                  let localNameLength = zipUInt16(archive, local + 26),
+                  let localExtraLength = zipUInt16(archive, local + 28),
+                  localFlags == flags, localMethod == method, localNameLength == nameLength else {
+                throw ProfileBackupError.invalidArchiveLayout
+            }
+            let localHeaderLength = 30 + Int(localNameLength) + Int(localExtraLength)
+            guard localHeaderLength <= centralStart - local,
+                  archive.subdata(in: (local + 30)..<(local + 30 + Int(localNameLength))) == rawName else {
+                throw ProfileBackupError.invalidArchiveLayout
+            }
+            let payloadStart = local + localHeaderLength
+            let payloadEnd64 = UInt64(payloadStart) + UInt64(compressedSize)
+            guard payloadEnd64 <= UInt64(centralStart) else {
+                throw ProfileBackupError.invalidArchiveLayout
+            }
+            if (flags & 0x0008) == 0 {
+                guard localCRC == crc, localCompressed == compressedSize, localExpanded == expandedSize else {
+                    throw ProfileBackupError.invalidArchiveLayout
+                }
+            }
+            if method == 0 && compressedSize != expandedSize {
+                throw ProfileBackupError.invalidArchiveLayout
+            }
+            cursor += recordLength
+        }
+
+        guard cursor == centralEnd, rootDirectoryFound else {
+            throw ProfileBackupError.invalidArchiveLayout
+        }
+        return expandedTotal
+    }
     /// The recovery-key file contains the raw 256-bit key in Base64. Anyone holding it
     /// and a backup can decrypt that profile; it must be stored separately and securely.
     static func makeRecoveryKeyDocument(keyData: Data) throws -> Data {
@@ -240,6 +405,8 @@ enum ProfileBackup {
         let backupData = try Data(contentsOf: source, options: [.mappedIfSafe])
         let plaintext = try decrypt(backupData, keyData: loadExistingKey(), accountName: account.name)
         guard plaintext.count <= maxArchiveBytes else { throw ProfileBackupError.archiveTooLarge }
+        let expectedTopLevel = account.dataDir == nil ? "Claude" : "Claude-" + account.name
+        _ = try validateZipArchive(plaintext, expectedRoot: expectedTopLevel)
 
         // Keep extraction on the profile's volume so the final directory swap is a same-volume rename.
         let parent = (profileDirectory as NSString).deletingLastPathComponent
@@ -261,7 +428,6 @@ enum ProfileBackup {
         let children = try FileManager.default.contentsOfDirectory(at: extraction,
                                                                    includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
                                                                    options: [.skipsHiddenFiles])
-        let expectedTopLevel = account.dataDir == nil ? "Claude" : "Claude-" + account.name
         guard children.count == 1, children[0].lastPathComponent == expectedTopLevel,
               try children[0].resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
             throw ProfileBackupError.invalidArchiveLayout
