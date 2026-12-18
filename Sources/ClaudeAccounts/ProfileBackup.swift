@@ -56,7 +56,12 @@ enum ProfileBackup {
     private static func ensureProfileStopped(_ account: Account) throws {
         let directory = dataDirectory(for: account)
         let processes = try ProcessInspector.claudeProcesses()
-        guard !processes.contains(where: { ProcessInspector.mayBeUsingProfile($0, dataDirectory: directory) }) else {
+        let executable = account.appPath + "/Contents/MacOS/Claude"
+        guard !processes.contains(where: {
+            ProcessInspector.hasMisconfiguredProfileArgument(
+                $0, executablePath: executable, dataDirectory: directory
+            ) || ProcessInspector.mayBeUsingProfile($0, dataDirectory: directory)
+        }) else {
             throw ProfileBackupError.operationFailed("Quit Claude for this profile before backing it up or restoring it.")
         }
     }

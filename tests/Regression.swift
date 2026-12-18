@@ -112,6 +112,21 @@ struct Regression {
             executablePath: "/Applications/Claude.app/Contents/MacOS/Claude",
             dataDirectory: "/Users/test/profile"
         ))
+        let updatedWithoutProfile = ClaudeProcess(
+            pid: 126,
+            executablePath: "/Applications/Claude Accounts/work/Claude.app/Contents/MacOS/Claude",
+            arguments: ["Claude"]
+        )
+        precondition(ProcessInspector.hasMisconfiguredProfileArgument(
+            updatedWithoutProfile,
+            executablePath: "/Applications/Claude Accounts/work/Claude.app/Contents/MacOS/Claude",
+            dataDirectory: "/Users/test/Claude-work"
+        ))
+        precondition(!ProcessInspector.hasMisconfiguredProfileArgument(
+            syntheticMain,
+            executablePath: "/Applications/Claude.app/Contents/MacOS/Claude",
+            dataDirectory: "/Users/test/profile"
+        ))
 
         var queue = CallbackQueue(capacity: 2, lifetime: 60)
         let callbackA = URL(string: "claude://login/callback?code=first")!

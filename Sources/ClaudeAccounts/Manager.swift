@@ -34,6 +34,7 @@ final class Manager: ObservableObject {
     @Published private(set) var callbackDeliveryInProgress = false
     @Published private(set) var callbackAwaitingConfirmationFor: String?
     @Published private(set) var processInspectionUnavailable = false
+    @Published private(set) var processInspectionWarning: String?
 
     var pendingCallbacks: [PendingCallback] { callbackQueue.items }
     var pendingLink: URL? { callbackQueue.items.first?.url }
@@ -64,6 +65,23 @@ final class Manager: ObservableObject {
 
     private func refresh(using processes: [ClaudeProcess]) {
         processInspectionUnavailable = false
+        processInspectionWarning = nil
+
+        for account in accounts where account.dataDir != nil {
+            let executable = account.appPath + "/Contents/MacOS/Claude"
+            if processes.contains(where: {
+                ProcessInspector.hasMisconfiguredProfileArgument(
+                    $0,
+                    executablePath: executable,
+                    dataDirectory: ProfileBackup.dataDirectory(for: account)
+                )
+            }) {
+                processInspectionUnavailable = true
+                processInspectionWarning = "Claude for \(account.name) is running without its expected profile argument. Quit that Claude window before continuing; a Claude update may have dropped --user-data-dir."
+                return
+            }
+        }
+
         var detected: [String: Int] = [:]
         for account in accounts {
             if let pid = pid(of: account, in: processes) { detected[account.name] = pid }
@@ -74,7 +92,10 @@ final class Manager: ObservableObject {
     func refresh() {
         expirePendingCallbacks()
         do { refresh(using: try processes()) }
-        catch { processInspectionUnavailable = true }
+        catch {
+            processInspectionUnavailable = true
+            processInspectionWarning = error.localizedDescription
+        }
         let current = currentHandler()
         if current != handler { handler = current }
     }
@@ -160,6 +181,9 @@ final class Manager: ObservableObject {
     func start(_ a: Account) throws {
         let snapshot = try processes()
         refresh(using: snapshot)
+        guard !processInspectionUnavailable else {
+            throw AppError(message: processInspectionWarning ?? "Claude process state is unavailable. Quit Claude and retry.")
+        }
 
         if pid(of: a, in: snapshot) != nil {
             try validateAppPath(a)
@@ -289,7 +313,13 @@ final class Manager: ObservableObject {
 
     private func profileIsRunning(_ account: Account) throws -> Bool {
         let directory = ProfileBackup.dataDirectory(for: account)
-        return try processes().contains { ProcessInspector.mayBeUsingProfile($0, dataDirectory: directory) }
+        let snapshot = try processes()
+        let executable = account.appPath + "/Contents/MacOS/Claude"
+        return snapshot.contains {
+            ProcessInspector.hasMisconfiguredProfileArgument(
+                $0, executablePath: executable, dataDirectory: directory
+            ) || ProcessInspector.mayBeUsingProfile($0, dataDirectory: directory)
+        }
     }
 
     func backupProfile(_ account: Account) {
@@ -425,6 +455,10 @@ final class Manager: ObservableObject {
             return
         }
         refresh(using: snapshot)
+        guard !processInspectionUnavailable else {
+            error = processInspectionWarning ?? "Claude process state is unavailable. Quit Claude and retry."
+            return
+        }
 
         let directory = ProfileBackup.dataDirectory(for: account)
         if snapshot.contains(where: { ProcessInspector.mayBeUsingProfile($0, dataDirectory: directory) }) {

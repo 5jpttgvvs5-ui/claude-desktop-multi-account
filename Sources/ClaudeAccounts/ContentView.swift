@@ -136,7 +136,7 @@ struct ContentView: View {
     private var bubbleText: String {
         let n = m.accounts.count, up = m.running.count
         if let account = m.callbackAwaitingConfirmationFor { return "Check Claude: did sign-in finish in \(account)?" }
-        if m.processInspectionUnavailable { return "I can't safely verify which Claude profiles are running." }
+        if m.processInspectionUnavailable { return m.processInspectionWarning ?? "I can't safely verify which Claude profiles are running." }
         if m.pendingLink != nil { return "Which account should open this link?" }
         if updates.available { return "A new version is ready. See the app menu." }
         if up == 0 { return "Hi! Pick an account to start." }
