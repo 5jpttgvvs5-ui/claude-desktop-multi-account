@@ -10,7 +10,8 @@
 - **Process inspection:** the manager enumerates candidate PIDs, uses `proc_pidpath` for executable identity, and reads argv with `KERN_PROCARGS2` so profile matching does not depend on parsing shell-quoted `ps` output.
 - **Pending callback queue:** callbacks remain in memory in FIFO order, with duplicate suppression, a queue limit, and expiry. A callback accepted by macOS remains queued until the user confirms the correct account is signed in, retries the send, or discards the callback.
 - **Backup recovery:** an optional .cmakey file contains a Base64 representation of the profile backup's 256-bit AES-GCM key. Import is allowed only when no backup key already exists in the current Keychain.
-- **Per-profile launchers:** small app bundles under `~/Applications/Claude Multi Account`.
+- **Per-profile launchers:** small app bundles under `~/Applications/Claude Multi Account`. Replacements are staged and signature-verified before swapping; the existing launcher is kept as a rollback until installation succeeds.
+- **Registry validation:** the local TSV registry is read only when it is a bounded regular file and neither the registry nor its containing root is a symbolic link.
 
 ## Sign-in callback flow
 

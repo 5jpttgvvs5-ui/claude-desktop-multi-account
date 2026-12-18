@@ -20,6 +20,7 @@ This project uses separate Claude app copies and separate `--user-data-dir` fold
 - Inspect Claude executable paths and argv through macOS process APIs rather than parsing the human-readable command column from `ps`.
 - Keep callback URLs in memory for delivery; show a redacted preview and never write the full URL to the log.
 - Preserve account data when removing an account entry. Removing a profile removes only app/launcher copies managed by this tool; it does not delete the account's Claude data directory.
+- Build per-profile launchers in a verified staging bundle before replacing an existing managed launcher; foreign or redirected launcher paths are left untouched.
 - Offer user-selected profile backups encrypted with AES-GCM. The encryption key is held in the current macOS user's Keychain; an optional recovery-key file supports migration to another Mac.
 
 ## Requirements

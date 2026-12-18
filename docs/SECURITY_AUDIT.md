@@ -19,9 +19,9 @@ The manager can improve routing interception and profile checks, but it cannot g
 
 **Claude updater can lose profile launch context.** The manager cannot control Claude's internal updater. It now identifies a running managed app-copy process whose profile argument is missing, invalid, or points elsewhere; while that condition exists, it reports the state as unavailable and blocks launch, removal, backup, and restore. Manual post-update verification remains mandatory.
 
-**Process inspection must fail closed.** The hardening branch now treats failed `ps` enumeration, unreadable Claude executable paths, and unreadable Claude argv as an unavailable process snapshot. Launch, removal, backup, and restore stop rather than interpreting an incomplete snapshot as “no Claude process.” The UI displays the unknown state and disables risky controls.
+**Process inspection must fail closed.** The hardening branch now treats failed `ps` enumeration, unreadable Claude executable paths, and unreadable Claude argv as an unavailable process snapshot. A managed Claude copy running with a missing, invalid, or wrong `--user-data-dir` is also treated as unsafe, which catches the reported updater regression. Launch, removal, backup, and restore stop rather than interpreting an incomplete snapshot as “no Claude process.” The UI displays the unknown state and disables risky controls. Registry loading also refuses symlinked, non-regular, or oversized registry files.
 
-**Launcher ownership was under-specified.** Previously, an existing path with the expected launcher filename could be removed without proving it belonged to this app. The hardening branch now requires a matching bundle identifier and a project-owned marker before replacement or deletion. Existing unmarked paths are intentionally preserved.
+**Launcher ownership and replacement were under-specified.** Existing launchers now require a matching bundle identifier and a project-owned marker before replacement or deletion. A dangling symlink at the launcher path is rejected. Rebuilds are prepared in a unique staging bundle, code-signed and verified before the current launcher is moved aside; if installation fails, the previous launcher is restored. Existing unmarked paths are intentionally preserved.
 
 ### Medium
 

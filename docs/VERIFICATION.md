@@ -20,7 +20,10 @@ This document separates source-level checks from tests that must run on a real m
 - Pending callbacks use an in-memory FIFO with duplicate suppression, capacity limits, expiry, cancellation, retry retention, and a post-send confirmation step. The callback is not removed just because macOS accepted an Apple Event; the user confirms the account inside Claude or retries/discards the link.
 - Process inspection failures and unreadable Claude identity/argv now fail closed, with process-sensitive operations disabled while state is unknown.
 - Registry entries are validated against canonical per-account data and app paths; existing app copies must identify as Claude before they can be managed or removed.
-- Clone staging uses unique sibling paths so fixed `.new` / `.previous` filenames cannot overwrite unrelated user files.
+- Clone staging uses unique sibling paths so fixed `.new` / `.previous` filenames cannot overwrite unrelated user files. Process identity is re-read after the clone operation and immediately before moving the installed app bundle.
+- Per-profile launchers are created and signed in a hidden staging bundle; the existing launcher is moved aside only after the new one verifies, and is restored if installation fails.
+- Registry reads reject symbolic links, non-regular files, and registry files larger than 1 MiB.
+- Regression coverage now includes dangling launcher symlink rejection.
 - Backup/restore rechecks process state, restores on the same volume, rejects missing Keychain keys without creating replacements, and enforces 512 MiB compressed / 2 GiB expanded limits because the current AES-GCM path is one-shot.
 - Optional recovery-key export/import supports backup migration to another Mac. The recovery file is plaintext key material; users receive a warning, and import refuses to replace an existing Keychain key.
 - Managed Claude app copies that run without their configured --user-data-dir are detected as a possible updater regression, and profile-sensitive actions are blocked.
