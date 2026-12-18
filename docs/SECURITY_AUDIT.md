@@ -31,10 +31,20 @@ The manager can improve routing interception and profile checks, but it cannot g
 
 **LaunchAgent and app-copy operations remain platform-sensitive.** File paths, user LaunchAgent state, code signing, APFS cloning and macOS version behavior require macOS integration tests.
 
+### Additional hardening added on 2026-12-18
+
+**ZIP restore previously checked expanded size only after extraction.** The manager now parses the ZIP end record, central directory, and local file headers before invoking `ditto`. It validates profile-root paths, rejects traversal, absolute paths, duplicate names, symbolic links and special file entries, verifies offsets and non-overlapping payload ranges, and caps aggregate expanded bytes at 2 GiB. Synthetic regression cases cover path traversal, symlink entries, truncation, and an expanded-size bomb. A real `ditto` backup/restore round-trip remains a required target-Mac test.
+
+**Abrupt termination previously had no startup reconciliation.** Startup now scans only UUID-named paths under managed app/launcher/profile locations. It restores a single verified old Claude bundle/launcher when the destination is absent; it restores a single prior profile folder if the live profile path is absent and process inspection is safe. It removes only verified project-owned stale staging paths when a valid destination exists. Ambiguous, symlinked, unowned, process-in-use, and unverified paths remain untouched.
+
+**Sensitive scratch cleanup is conservative.** Backup/restore scratch directories are private and have a PID owner marker. Startup removes a marked directory only after confirming that the recorded owner PID has exited. Directories with no owner marker are retained to avoid races with another running manager instance. Deletion is best-effort and is not a guaranteed physical erase on APFS/SSD.
+
+**Operations now reserve profile state.** App cloning, bundle deletion, backups and restores run off the UI thread with per-profile busy state. Callback dispatch reserves the selected profile, prevents removal during send and while sign-in awaits confirmation, and the final removal snapshot also rejects updater processes with missing or incorrect profile arguments.
 ### Low / operational
 
 - Multiple windows may share one Dock icon.
 - App-copy refresh and external app updates need clear user messaging.
+- Startup recovery is best-effort rather than journaled; incomplete/unmarked staging folders and ambiguous rollback states may require manual inspection.
 - Encrypted profile backup/restore uses AES-GCM, an account-name-bound authentication context, and a Keychain-held device-only key. Optional recovery-key export/import enables migration to another Mac without replacing an existing key. The recovery-key file is raw key material and is as sensitive as the backup contents; users are warned to store it separately. Restore refuses to create a replacement key when the original is missing, checks that Claude is stopped before archive work and immediately before profile replacement, extracts on the target profile's volume, validates the expected top-level folder, and enforces 512 MiB compressed / 2 GiB expanded limits. CryptoKit is still one-shot; larger profiles require a future streaming-encryption implementation. Live archive/restore and key migration still need macOS validation.
 - A successful compile does not prove account separation or OAuth correctness.
 
