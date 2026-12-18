@@ -10,6 +10,7 @@ enum ProfileBackupError: LocalizedError {
     case invalidArchiveLayout
     case symbolicLinkInArchive
     case keyUnavailable
+    case keyAlreadyPresent
     case keychain(OSStatus)
     case operationFailed(String)
 
@@ -21,7 +22,8 @@ enum ProfileBackupError: LocalizedError {
         case .invalidBackup: return "This file is not a valid backup created by Claude Multi Account, or it has been modified."
         case .invalidArchiveLayout: return "The decrypted archive does not contain exactly the expected profile directory."
         case .symbolicLinkInArchive: return "The backup contains a symbolic link and was not restored."
-        case .keyUnavailable: return "The backup encryption key is missing from this Mac's Keychain. This backup cannot be restored here."
+        case .keyUnavailable: return "The backup encryption key is missing from this Mac's Keychain. Import the recovery key file before restoring this backup."
+        case .keyAlreadyPresent: return "This Mac already has a backup encryption key. It was not replaced, to protect backups already created on this Mac."
         case .keychain(let status): return "The macOS Keychain operation failed (\(status))."
         case .operationFailed(let message): return message
         }
@@ -31,6 +33,7 @@ enum ProfileBackupError: LocalizedError {
 /// Local AES-GCM backups. Keys are device-only and intentionally not exported with the archive.
 enum ProfileBackup {
     private static let magic = Data("CLDMABK1".utf8)
+    private static let recoveryKeyMagic = Data("CLDMKEY1".utf8)
     private static let keychainService = "app.claude.multimanager.profile-backup.v1"
     private static let keychainAccount = "local-aes-256-key"
     // CryptoKit AES.GCM is one-shot here; cap sizes rather than risking an unbounded RAM spike.
@@ -82,6 +85,53 @@ enum ProfileBackup {
             }
         }
         return total
+    }
+
+    /// The recovery-key file contains the raw 256-bit key in Base64. Anyone holding it
+    /// and a backup can decrypt that profile; it must be stored separately and securely.
+    static func makeRecoveryKeyDocument(keyData: Data) throws -> Data {
+        guard keyData.count == 32 else { throw ProfileBackupError.invalidBackup }
+        return recoveryKeyMagic + Data(keyData.base64EncodedString().utf8)
+    }
+
+    static func parseRecoveryKeyDocument(_ document: Data) throws -> Data {
+        guard document.starts(with: recoveryKeyMagic),
+              let encoded = String(data: document.dropFirst(recoveryKeyMagic.count), encoding: .utf8),
+              let key = Data(base64Encoded: encoded.trimmingCharacters(in: .whitespacesAndNewlines)),
+              key.count == 32 else { throw ProfileBackupError.invalidBackup }
+        return key
+    }
+
+    static func exportRecoveryKey(to destination: URL) throws {
+        guard (try? FileManager.default.destinationOfSymbolicLink(atPath: destination.path)) == nil else {
+            throw ProfileBackupError.invalidTarget
+        }
+        let document = try makeRecoveryKeyDocument(keyData: loadOrCreateKey())
+        try document.write(to: destination, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
+    }
+
+    static func importRecoveryKey(from source: URL) throws {
+        guard (try? FileManager.default.destinationOfSymbolicLink(atPath: source.path)) == nil else {
+            throw ProfileBackupError.invalidTarget
+        }
+        let attributes = try FileManager.default.attributesOfItem(atPath: source.path)
+        let fileSize = (attributes[.size] as? NSNumber)?.intValue ?? Int.max
+        guard (attributes[.type] as? FileAttributeType) == .typeRegular,
+              fileSize > 0, fileSize <= 128 else {
+            throw ProfileBackupError.invalidBackup
+        }
+        let key = try parseRecoveryKeyDocument(Data(contentsOf: source, options: [.mappedIfSafe]))
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: keychainAccount,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+            kSecValueData as String: key
+        ]
+        let status = SecItemAdd(query as CFDictionary, nil)
+        if status == errSecDuplicateItem { throw ProfileBackupError.keyAlreadyPresent }
+        guard status == errSecSuccess else { throw ProfileBackupError.keychain(status) }
     }
 
     static func encrypt(_ plaintext: Data, keyData: Data, accountName: String) throws -> Data {

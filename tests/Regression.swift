@@ -163,6 +163,12 @@ struct Regression {
         } catch { }
 
         let testKey = Data(repeating: 0x5a, count: 32)
+        let recoveryDocument = try ProfileBackup.makeRecoveryKeyDocument(keyData: testKey)
+        precondition(ProfileBackup.parseRecoveryKeyDocument(recoveryDocument) == testKey)
+        do {
+            _ = try ProfileBackup.parseRecoveryKeyDocument(Data("not a recovery key".utf8))
+            preconditionFailure("An invalid recovery-key document was accepted.")
+        } catch { }
         let sample = Data("synthetic profile payload".utf8)
         let sealed = try ProfileBackup.encrypt(sample, keyData: testKey, accountName: "work")
         precondition(sealed != sample && !sealed.isEmpty)

@@ -60,7 +60,7 @@ cat > "$ENTITLEMENTS" <<'PLIST'
 PLIST
 
 if [[ "$IDENTITY" == "-" ]]; then
-  codesign --force --sign - "$APP"
+  codesign --force --entitlements "$ENTITLEMENTS" --sign - "$APP"
 else
   codesign --force --options runtime --entitlements "$ENTITLEMENTS" --timestamp --sign "$IDENTITY" "$APP"
 fi

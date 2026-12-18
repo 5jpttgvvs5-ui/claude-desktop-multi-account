@@ -178,6 +178,9 @@ struct ContentView: View {
                     Button("Back up profile…") { m.backupProfile(a) }.disabled(m.processInspectionUnavailable)
                     Button("Restore profile…", role: .destructive) { m.restoreProfile(a) }.disabled(m.processInspectionUnavailable)
                     Divider()
+                    Button("Export backup recovery key…") { m.exportBackupRecoveryKey() }
+                    Button("Import backup recovery key…") { m.importBackupRecoveryKey() }
+                    Divider()
                     Button("Remove account…", role: .destructive) { m.remove(a) }
                 } label: { Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold)).frame(width: 26, height: 26) }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()

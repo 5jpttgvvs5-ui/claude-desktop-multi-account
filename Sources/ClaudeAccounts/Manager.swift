@@ -322,6 +322,41 @@ final class Manager: ObservableObject {
         }
     }
 
+    func exportBackupRecoveryKey() {
+        let warning = NSAlert()
+        warning.messageText = "Export the profile backup recovery key?"
+        warning.informativeText = "Anyone with this key and a Claude profile backup can decrypt the profile, including local session data. Store the key in a private location separate from the backup."
+        warning.addButton(withTitle: "Export recovery key")
+        warning.addButton(withTitle: "Cancel")
+        guard warning.runModal() == .alertFirstButtonReturn else { return }
+
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "Claude-Multi-Account-Recovery.cmakey"
+        panel.allowedContentTypes = [UTType(filenameExtension: "cmakey") ?? .data]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        do { try ProfileBackup.exportRecoveryKey(to: destination) }
+        catch { self.error = error.localizedDescription }
+    }
+
+    func importBackupRecoveryKey() {
+        let warning = NSAlert()
+        warning.messageText = "Import a profile backup recovery key?"
+        warning.informativeText = "Use this on a Mac that does not already have a Claude Multi Account backup key. An existing key is never replaced because replacing it could make earlier backups unrecoverable."
+        warning.addButton(withTitle: "Choose recovery key")
+        warning.addButton(withTitle: "Cancel")
+        guard warning.runModal() == .alertFirstButtonReturn else { return }
+
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "cmakey") ?? .data]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let source = panel.url else { return }
+        do { try ProfileBackup.importRecoveryKey(from: source) }
+        catch { self.error = error.localizedDescription }
+    }
+
     func backupProfile(_ account: Account) {
         do {
             guard try !profileIsRunning(account) else {
