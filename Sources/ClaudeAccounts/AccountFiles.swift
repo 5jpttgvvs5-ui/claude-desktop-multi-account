@@ -155,7 +155,7 @@ enum AccountFiles {
                     do { try fm.removeItem(atPath: rollback) }
                     catch { messages.append("Could not remove an obsolete Claude rollback copy for \(account.name).") }
                 }
-                for item in staging {
+                for item in staging where isClaudeBundle(at: item) {
                     do { try fm.removeItem(atPath: item) }
                     catch { messages.append("Could not remove an abandoned Claude staging copy for \(account.name).") }
                 }
@@ -194,7 +194,7 @@ enum AccountFiles {
                     do { try fm.removeItem(atPath: rollback) }
                     catch { messages.append("Could not remove an obsolete launcher rollback for \(account.name).") }
                 }
-                for item in staging {
+                for item in staging where isManagedLauncherAt(account, app: item) {
                     do { try fm.removeItem(atPath: item) }
                     catch { messages.append("Could not remove an abandoned launcher staging bundle for \(account.name).") }
                 }
