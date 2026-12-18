@@ -583,33 +583,78 @@ final class Manager: ObservableObject {
     func hasLauncher(_ a: Account) -> Bool { FileManager.default.fileExists(atPath: launcherPath(a)) }
 
     func makeLauncher(_ a: Account) {
-        guard AccountFiles.canManageLauncher(a) else { error = "The launcher folder is not safe to modify."; return }
-        let app = launcherPath(a), fm = FileManager.default
+        guard AccountFiles.canManageLauncher(a) else {
+            error = "The launcher folder is not safe to modify."
+            return
+        }
+
+        let destination = launcherPath(a)
+        let parent = (destination as NSString).deletingLastPathComponent
+        let staging = parent + "/.Claude-\(a.name)-\(UUID().uuidString).new.app"
+        let rollback = parent + "/.Claude-\(a.name)-\(UUID().uuidString).previous.app"
+        let fm = FileManager.default
+        var movedOld = false
+        var installedNew = false
+
         do {
-            if fm.fileExists(atPath: app), !AccountFiles.isManagedLauncher(a) {
-                throw AppError(message: "A launcher already exists at this path but is not owned by this app. It was left untouched.")
-            }
-            if AccountFiles.isManagedLauncher(a) { try AccountFiles.removeIfPresent(app) }
-            try fm.createDirectory(atPath: app + "/Contents/MacOS", withIntermediateDirectories: true)
-            try fm.createDirectory(atPath: app + "/Contents/Resources", withIntermediateDirectories: true)
-            let script = app + "/Contents/MacOS/launch"
-            try "#!/bin/sh\nexec /usr/bin/open \"claudeaccounts://launch/\(a.name)\"\n".write(toFile: script, atomically: true, encoding: .utf8)
+            // Build and sign the replacement completely before disturbing the working launcher.
+            try fm.createDirectory(atPath: staging + "/Contents/MacOS", withIntermediateDirectories: true)
+            try fm.createDirectory(atPath: staging + "/Contents/Resources", withIntermediateDirectories: true)
+            let script = staging + "/Contents/MacOS/launch"
+            try "#!/bin/sh\nexec /usr/bin/open \"claudeaccounts://launch/\(a.name)\"\n"
+                .write(toFile: script, atomically: true, encoding: .utf8)
             try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script)
             let info: [String: Any] = [
-                "CFBundleIdentifier": "app.claude.multimanager.account.\(a.name)", "CFBundleName": "Claude \(a.name)",
+                "CFBundleIdentifier": "app.claude.multimanager.account.\(a.name)",
+                "CFBundleName": "Claude \(a.name)",
                 "app.claude.multimanager.managed": true,
-                "CFBundleExecutable": "launch", "CFBundlePackageType": "APPL", "CFBundleIconFile": "AppIcon",
-                "CFBundleVersion": "1", "CFBundleShortVersionString": "1", "LSUIElement": true]
-            try (info as NSDictionary).write(to: URL(fileURLWithPath: app + "/Contents/Info.plist"))
-            if let src = Paths.sourceApp,
-               let icon = (NSDictionary(contentsOfFile: src + "/Contents/Info.plist")?["CFBundleIconFile"] as? String) {
-                let base = src + "/Contents/Resources/" + (icon.hasSuffix(".icns") ? icon : icon + ".icns")
-                _ = writeBadgedIcon(base: base, to: app + "/Contents/Resources/AppIcon.icns", letter: a.name, rgb: badgeColorHex(a.name))
+                "CFBundleExecutable": "launch",
+                "CFBundlePackageType": "APPL",
+                "CFBundleIconFile": "AppIcon",
+                "CFBundleVersion": "1",
+                "CFBundleShortVersionString": "1",
+                "LSUIElement": true
+            ]
+            try (info as NSDictionary).write(to: URL(fileURLWithPath: staging + "/Contents/Info.plist"))
+            if let source = Paths.sourceApp,
+               let iconName = (NSDictionary(contentsOfFile: source + "/Contents/Info.plist")?["CFBundleIconFile"] as? String) {
+                let base = source + "/Contents/Resources/" + (iconName.hasSuffix(".icns") ? iconName : iconName + ".icns")
+                _ = writeBadgedIcon(base: base, to: staging + "/Contents/Resources/AppIcon.icns",
+                                   letter: a.name, rgb: badgeColorHex(a.name))
             }
-            run("/usr/bin/codesign", ["--force", "--sign", "-", app])
-            run("/usr/bin/touch", [app])
+
+            let sign = run("/usr/bin/codesign", ["--force", "--sign", "-", staging])
+            guard sign.status == 0 else { throw AppError(message: "macOS could not sign the new account launcher.") }
+            let verify = run("/usr/bin/codesign", ["--verify", "--deep", "--strict", staging])
+            guard verify.status == 0 else { throw AppError(message: "The new account launcher did not pass signature verification.") }
+
+            // Revalidate ownership immediately before any move. A foreign or redirected path is untouched.
+            guard AccountFiles.canManageLauncher(a) else {
+                throw AppError(message: "The launcher destination changed while the replacement was being prepared.")
+            }
+            if fm.fileExists(atPath: destination) {
+                guard AccountFiles.isManagedLauncher(a) else {
+                    throw AppError(message: "A launcher already exists at this path but is not owned by this app. It was left untouched.")
+                }
+                try fm.moveItem(atPath: destination, toPath: rollback)
+                movedOld = true
+            }
+            try fm.moveItem(atPath: staging, toPath: destination)
+            installedNew = true
+            if movedOld {
+                do { try fm.removeItem(atPath: rollback) }
+                catch { log("kept rollback launcher for \(a.name)") }
+            }
+            try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: destination)
             objectWillChange.send()
-        } catch { self.error = "Could not create the launcher: \(error.localizedDescription)" }
+        } catch {
+            if installedNew { try? fm.removeItem(atPath: destination) }
+            if movedOld, fm.fileExists(atPath: rollback) {
+                try? fm.moveItem(atPath: rollback, toPath: destination)
+            }
+            try? fm.removeItem(atPath: staging)
+            self.error = "Could not create the launcher: \(error.localizedDescription)"
+        }
     }
 
     // MARK: claude:// link handling

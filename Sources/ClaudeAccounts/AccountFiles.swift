@@ -43,6 +43,8 @@ enum AccountFiles {
               !isLink((launchers as NSString).deletingLastPathComponent),
               !isLink(launchers) else { return false }
         let app = launchers + "/Claude " + account.name + ".app"
+        // Explicitly reject dangling links too; fileExists follows a dangling link and returns false.
+        guard !isLink(app) else { return false }
         return !FileManager.default.fileExists(atPath: app) || isManagedLauncher(account, launchers: launchers)
     }
 

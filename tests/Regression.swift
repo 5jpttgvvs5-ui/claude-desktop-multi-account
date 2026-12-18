@@ -56,6 +56,14 @@ struct Regression {
         precondition(!exists(profile.appPath) && !exists(workLauncher))
         precondition(exists(apps + "/work/sibling") && exists(data))
 
+        let danglingLauncher = launchers + "/Claude dangling.app"
+        let missingLauncherTarget = temp + "/missing-launcher-target"
+        try fs.createSymbolicLink(atPath: danglingLauncher, withDestinationPath: missingLauncherTarget)
+        precondition(!AccountFiles.canManageLauncher(
+            Account(name: "dangling", dataDir: data, appPath: apps + "/dangling/Claude.app"),
+            launchers: launchers
+        ))
+
         let foreignLauncher = launchers + "/Claude foreign.app"
         try mkdir(foreignLauncher)
         try remove(Account(name: "foreign", dataDir: data, appPath: apps + "/foreign/Claude.app"))
