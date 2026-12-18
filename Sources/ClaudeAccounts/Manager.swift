@@ -36,7 +36,7 @@ final class Manager: ObservableObject {
     @Published private(set) var processInspectionUnavailable = false
     @Published private(set) var processInspectionWarning: String?
     @Published private(set) var profileOperations: [String: String] = [:]
-    @Published private(set) var startupRecoveryInProgress = false
+    @Published private(set) var startupRecoveryInProgress = true
     @Published private(set) var startupRecoveryWarning: String?
     private var didRunStartupRecovery = false
 
