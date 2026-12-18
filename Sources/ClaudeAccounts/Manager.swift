@@ -47,22 +47,17 @@ final class Manager: ObservableObject {
     private func processes() throws -> [ClaudeProcess] { try ProcessInspector.claudeProcesses() }
 
     private func pid(of account: Account, in processes: [ClaudeProcess]) -> Int? {
-        let expected = URL(fileURLWithPath: account.appPath + "/Contents/MacOS/Claude").standardizedFileURL.path
-        return processes.first { process in
-            guard process.executablePath == expected,
-                  let arguments = process.arguments,
-                  !arguments.contains(where: { $0 == "--type" || $0.hasPrefix("--type=") }) else { return false }
-            switch ClaudeLaunchArguments.profileDirectory(in: arguments) {
-            case .missing: return account.dataDir == nil
-            case .value(let directory):
-                guard let expectedDirectory = account.dataDir else { return false }
-                return URL(fileURLWithPath: directory).standardizedFileURL.path ==
-                       URL(fileURLWithPath: expectedDirectory).standardizedFileURL.path
-            case .invalid: return false
-            }
+        let expectedExecutable = account.appPath + "/Contents/MacOS/Claude"
+        let expectedDirectory = account.dataDir ?? (Paths.appSupport + "/Claude")
+        return processes.first {
+            ProcessInspector.matchesProfile(
+                $0,
+                pid: $0.pid,
+                executablePath: expectedExecutable,
+                dataDirectory: expectedDirectory
+            )
         }?.pid
     }
-
     private func refresh(using processes: [ClaudeProcess]) {
         processInspectionUnavailable = false
         processInspectionWarning = nil

@@ -127,6 +127,18 @@ struct Regression {
             executablePath: "/Applications/Claude.app/Contents/MacOS/Claude",
             dataDirectory: "/Users/test/profile"
         ))
+        let defaultProfilePath = Paths.appSupport + "/Claude"
+        let syntheticDefaultExplicit = ClaudeProcess(
+            pid: 127,
+            executablePath: "/Applications/Claude.app/Contents/MacOS/Claude",
+            arguments: ["Claude", "--user-data-dir=" + defaultProfilePath]
+        )
+        precondition(ProcessInspector.matchesProfile(
+            syntheticDefaultExplicit,
+            pid: 127,
+            executablePath: "/Applications/Claude.app/Contents/MacOS/Claude",
+            dataDirectory: defaultProfilePath
+        ))
         let updatedWithoutProfile = ClaudeProcess(
             pid: 126,
             executablePath: "/Applications/Claude Accounts/work/Claude.app/Contents/MacOS/Claude",
