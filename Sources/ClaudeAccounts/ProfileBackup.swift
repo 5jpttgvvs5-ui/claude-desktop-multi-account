@@ -94,7 +94,8 @@ enum ProfileBackup {
         let fm = FileManager.default
         let parentPath = parent.standardizedFileURL.path
         guard (try? fm.destinationOfSymbolicLink(atPath: parentPath)) == nil,
-              (try? fm.attributesOfItem(atPath: parentPath)[.type] as? FileAttributeType) == .typeDirectory else {
+              let parentAttributes = try? fm.attributesOfItem(atPath: parentPath),
+              (parentAttributes[.type] as? FileAttributeType) == .typeDirectory else {
             throw ProfileBackupError.invalidTarget
         }
         let directory = parent.appendingPathComponent(prefix + UUID().uuidString, isDirectory: true)
@@ -168,6 +169,12 @@ enum ProfileBackup {
         return removed
     }
 
+    private static func isRealDirectory(_ path: String) -> Bool {
+        guard (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) == nil,
+              let attributes = try? FileManager.default.attributesOfItem(atPath: path) else { return false }
+        return (attributes[.type] as? FileAttributeType) == .typeDirectory
+    }
+
     /// Recover a profile moved aside by restore if the process stopped between the two renames.
     /// Existing rollback folders are preserved whenever the target profile already exists.
     static func recoverInterruptedRestores(
@@ -211,7 +218,7 @@ enum ProfileBackup {
                        UUID(uuidString: String(name.dropFirst(prefix.count))) != nil &&
                        $0.deletingLastPathComponent().standardizedFileURL.path == parent.path &&
                        (try? fm.destinationOfSymbolicLink(atPath: $0.path)) == nil &&
-                       ((try? fm.attributesOfItem(atPath: $0.path)[.type] as? FileAttributeType) == .typeDirectory)
+                       isRealDirectory($0.path)
             }
             guard candidates.count == 1, let rollback = candidates.first else {
                 if candidates.count > 1 {
@@ -326,7 +333,7 @@ enum ProfileBackup {
             let nameStart = cursor + 46
             let rawName = archive.subdata(in: nameStart..<(nameStart + Int(nameLength)))
             guard let name = String(data: rawName, encoding: .utf8),
-                  !name.isEmpty, !name.contains("\\0"), !name.contains("\\"),
+                  !name.isEmpty, !name.unicodeScalars.contains(where: { $0.value == 0 }), !name.contains("\\"),
                   !name.hasPrefix("/"), !name.contains(":"),
                   !name.contains("//") else {
                 throw ProfileBackupError.invalidArchiveLayout
