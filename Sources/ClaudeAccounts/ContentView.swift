@@ -146,15 +146,17 @@ struct ContentView: View {
 
     private func row(_ a: Account) -> some View {
         let isUp = m.running[a.name] != nil
+        let operation = m.profileOperations[a.name]
+        let isBusy = operation != nil
         return Card {
             HStack(spacing: 14) {
                 BadgeView(name: a.name)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(a.name).font(.system(size: 16, weight: .semibold))
                     HStack(spacing: 5) {
-                        Circle().fill(m.processInspectionUnavailable ? Color.orange : (isUp ? Color.green : Color.secondary.opacity(0.45))).frame(width: 6, height: 6)
-                        Text(m.processInspectionUnavailable ? "Status unavailable" : (isUp ? "Running" : "Not running")).font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(m.processInspectionUnavailable ? Color.orange : (isUp ? Color.green : Color.secondary))
+                        Circle().fill(isBusy || m.processInspectionUnavailable ? Color.orange : (isUp ? Color.green : Color.secondary.opacity(0.45))).frame(width: 6, height: 6)
+                        Text(operation ?? (m.processInspectionUnavailable ? "Status unavailable" : (isUp ? "Running" : "Not running"))).font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(isBusy || m.processInspectionUnavailable ? Color.orange : (isUp ? Color.green : Color.secondary))
                     }
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(Capsule().fill(isUp ? Color.green.opacity(0.13) : Color.primary.opacity(0.06)))
@@ -163,11 +165,11 @@ struct ContentView: View {
                 if m.pendingLink != nil {
                     Button(m.callbackAwaitingConfirmationFor != nil ? "Sent" : (m.callbackDeliveryInProgress ? "Opening…" : "Open link")) { m.openPendingLink(in: a) }
                         .buttonStyle(.borderedProminent).controlSize(.large)
-                        .disabled(m.callbackDeliveryInProgress || m.callbackAwaitingConfirmationFor != nil || m.processInspectionUnavailable)
+                        .disabled(m.callbackDeliveryInProgress || m.callbackAwaitingConfirmationFor != nil || m.processInspectionUnavailable || isBusy)
                 } else {
-                    Button(isUp ? "Show" : "Start") { m.startReportingErrors(a) }
+                    Button(isBusy ? "Working…" : (isUp ? "Show" : "Start")) { m.startReportingErrors(a) }
                         .buttonStyle(.bordered).controlSize(.large).foregroundStyle(isUp ? Color.primary : Color.accentColor)
-                        .disabled(m.processInspectionUnavailable)
+                        .disabled(m.processInspectionUnavailable || isBusy)
                 }
                 Menu {
                     Button(m.hasLauncher(a) ? "Recreate launcher" : "Create launcher in Applications") { m.makeLauncher(a) }
@@ -175,13 +177,13 @@ struct ContentView: View {
                         let dir = a.dataDir ?? Paths.appSupport + "/Claude"
                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: dir)])
                     }
-                    Button("Back up profile…") { m.backupProfile(a) }.disabled(m.processInspectionUnavailable)
-                    Button("Restore profile…", role: .destructive) { m.restoreProfile(a) }.disabled(m.processInspectionUnavailable)
+                    Button("Back up profile…") { m.backupProfile(a) }.disabled(m.processInspectionUnavailable || isBusy)
+                    Button("Restore profile…", role: .destructive) { m.restoreProfile(a) }.disabled(m.processInspectionUnavailable || isBusy)
                     Divider()
                     Button("Export backup recovery key…") { m.exportBackupRecoveryKey() }
                     Button("Import backup recovery key…") { m.importBackupRecoveryKey() }
                     Divider()
-                    Button("Remove account…", role: .destructive) { m.remove(a) }
+                    Button("Remove account…", role: .destructive) { m.remove(a) }.disabled(isBusy)
                 } label: { Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold)).frame(width: 26, height: 26) }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             }
