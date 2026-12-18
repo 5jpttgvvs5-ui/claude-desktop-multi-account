@@ -564,6 +564,22 @@ final class Manager: ObservableObject {
             $0.name != account.name && $0.name.caseInsensitiveCompare(account.name) == .orderedSame
         }
         if !hasAlias {
+            // A different launcher may start Claude after the first snapshot. Recheck
+            // immediately before removing the app bundle, and never treat uncertainty as stopped.
+            let finalSnapshot: [ClaudeProcess]
+            do { finalSnapshot = try processes() }
+            catch { self.error = error.localizedDescription; return }
+            refresh(using: finalSnapshot)
+            guard !processInspectionUnavailable else {
+                error = processInspectionWarning ?? "Claude process state is unavailable. Removal was cancelled."
+                return
+            }
+            guard !finalSnapshot.contains(where: {
+                ProcessInspector.mayBeUsingProfile($0, dataDirectory: directory)
+            }) else {
+                error = "A Claude process started while removal was being prepared. The app copy was left untouched."
+                return
+            }
             do { try AccountFiles.remove(account) }
             catch { self.error = error.localizedDescription; return }
         }
