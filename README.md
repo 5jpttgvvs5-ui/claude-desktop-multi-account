@@ -58,9 +58,13 @@ Do not assume the callback was routed correctly just because the browser says si
 
 - Account data stays in the local Claude data folders under `~/Library/Application Support/`.
 - The manager stores a small local account registry and operational log under `~/Library/Application Support/claude-multi-account/`.
-- The manager does not read, export, or upload Claude cookies, tokens, browser storage, or account databases.
+- The manager does not parse or separately extract Claude cookies, tokens, browser storage, or credential databases. Optional encrypted backups archive the selected profile as a whole and may therefore contain authentication or session material; backups are local and are never uploaded.
 - Full `claude://` URLs can contain authentication material. The app keeps the pending URL in memory only, redacts the preview, and does not log URL contents.
 - The LaunchAgent is installed only when URL routing is enabled. Turn routing off in the app to restore Claude Desktop as the URL handler and remove the manager's LaunchAgent.
+
+## ChatGPT support status
+
+This release manages Claude Desktop profiles only. It does not yet create or manage separate ChatGPT desktop profiles. ChatGPT uses a different desktop/Codex runtime and authentication state, so Claude's `--user-data-dir`, `claude://` callback router, and Apple Event dispatcher are not reused for ChatGPT. See the planned provider-isolation work before relying on any third-party multi-profile workaround.
 
 ## Known limitations and risks
 
