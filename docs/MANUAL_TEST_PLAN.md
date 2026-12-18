@@ -16,6 +16,6 @@ Run this only with a backup/recoverable existing Claude profile. Do not sign out
 12. Re-enable routing and restart the manager. Confirm the LaunchAgent points to the current app path.
 13. Repeat after a Claude Desktop update. If a managed Claude copy restarts without the expected --user-data-dir, confirm the manager reports the profile state as unavailable and blocks operations instead of starting another instance.
 14. For backup/restore, close every Claude process using the profile, create a backup, and verify the archive is saved with restrictive permissions. Restore on the same Mac/user Keychain and verify the old profile remains in the rollback folder.
-15. To migrate to another Mac, export the .cmakey recovery key from the original Mac, transfer it privately, import it on the new Mac, and then restore the backup. Never store the recovery key beside the backup or share it publicly. Test missing-Keychain-key failure only with a disposable test profile.
+15. To migrate to another Mac, create a backup first, export the .cmakey recovery key from the original Mac, transfer it privately, import it on the new Mac, and then restore the backup. Never store the recovery key beside the backup or share it publicly. Test missing-Keychain-key failure only with a disposable test profile.
 
 Record only pass/fail, app versions, and redacted diagnostics. Never record a live callback URL or tokens.

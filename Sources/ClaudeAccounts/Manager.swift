@@ -207,10 +207,9 @@ final class Manager: ObservableObject {
             throw AppError(message: processInspectionWarning ?? "Claude process state is unavailable. Quit Claude and retry.")
         }
 
-        if pid(of: a, in: snapshot) != nil {
+        if let existingPID = pid(of: a, in: snapshot) {
             try validateAppPath(a)
-            let result = run("/usr/bin/open", ["-a", a.appPath])
-            guard result.status == 0 else { throw AppError(message: "macOS could not show \(a.name).") }
+            try activateExistingAccount(a, pid: existingPID)
             return
         }
 
@@ -230,9 +229,8 @@ final class Manager: ObservableObject {
         if let conflicting = finalSnapshot.first(where: {
             ProcessInspector.mayBeUsingProfile($0, dataDirectory: targetDirectory)
         }) {
-            if pid(of: a, in: finalSnapshot) != nil {
-                let show = run("/usr/bin/open", ["-a", a.appPath])
-                guard show.status == 0 else { throw AppError(message: "macOS could not show \(a.name).") }
+            if let existingPID = pid(of: a, in: finalSnapshot) {
+                try activateExistingAccount(a, pid: existingPID)
                 return
             }
             throw AppError(message: "\(a.name) started through another Claude launcher while this profile was being prepared (PID \(conflicting.pid)). Quit that process and retry.")
@@ -246,6 +244,14 @@ final class Manager: ObservableObject {
             result = run("/usr/bin/open", ["-a", a.appPath])
         }
         guard result.status == 0 else { throw AppError(message: "macOS could not start \(a.name).") }
+    }
+
+    private func activateExistingAccount(_ account: Account, pid: Int) throws {
+        guard let application = NSRunningApplication(processIdentifier: pid_t(pid)),
+              !application.isTerminated else {
+            throw AppError(message: "\(account.name) stopped before it could be focused. Start it again to avoid opening the wrong profile.")
+        }
+        _ = application.activate(options: [])
     }
 
     func startReportingErrors(_ a: Account) {
