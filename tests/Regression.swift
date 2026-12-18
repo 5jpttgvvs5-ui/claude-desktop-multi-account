@@ -191,7 +191,12 @@ struct Regression {
 
         let testKey = Data(repeating: 0x5a, count: 32)
         let recoveryDocument = try ProfileBackup.makeRecoveryKeyDocument(keyData: testKey)
-        let decodedRecoveryKey = try ProfileBackup.parseRecoveryKeyDocument(recoveryDocument)
+        let privateFile = URL(fileURLWithPath: temp).appendingPathComponent("recovery.cmakey")
+        try ProfileBackup.writePrivateFile(recoveryDocument, to: privateFile)
+        let recoveryAttributes = try fs.attributesOfItem(atPath: privateFile.path)
+        let recoveryMode = (recoveryAttributes[.posixPermissions] as? NSNumber)?.intValue ?? 0o777
+        precondition((recoveryMode & 0o077) == 0)
+        let decodedRecoveryKey = try ProfileBackup.parseRecoveryKeyDocument(Data(contentsOf: privateFile))
         precondition(decodedRecoveryKey == testKey)
         do {
             _ = try ProfileBackup.parseRecoveryKeyDocument(Data("not a recovery key".utf8))

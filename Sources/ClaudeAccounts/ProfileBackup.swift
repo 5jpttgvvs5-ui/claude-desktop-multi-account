@@ -107,8 +107,38 @@ enum ProfileBackup {
             throw ProfileBackupError.invalidTarget
         }
         let document = try makeRecoveryKeyDocument(keyData: loadExistingKey())
-        try document.write(to: destination, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
+        try writePrivateFile(document, to: destination)
+    }
+
+    /// Write sensitive bytes to a same-directory temporary file created as 0600, then atomically install it.
+    /// This avoids a window where a plaintext recovery key exists with the user's default umask permissions.
+    static func writePrivateFile(_ data: Data, to destination: URL) throws {
+        let fm = FileManager.default
+        guard (try? fm.destinationOfSymbolicLink(atPath: destination.path)) == nil else {
+            throw ProfileBackupError.invalidTarget
+        }
+        let directory = destination.deletingLastPathComponent()
+        let temporary = directory.appendingPathComponent(".cma-private-\(UUID().uuidString).tmp")
+        guard fm.createFile(atPath: temporary.path, contents: Data(),
+                            attributes: [.posixPermissions: 0o600]) else {
+            throw ProfileBackupError.operationFailed("Could not create a protected temporary file for the recovery key.")
+        }
+        do {
+            let handle = try FileHandle(forWritingTo: temporary)
+            try handle.write(contentsOf: data)
+            try handle.synchronize()
+            try handle.close()
+
+            if fm.fileExists(atPath: destination.path) {
+                _ = try fm.replaceItemAt(destination, withItemAt: temporary)
+            } else {
+                try fm.moveItem(at: temporary, to: destination)
+            }
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
+        } catch {
+            try? fm.removeItem(at: temporary)
+            throw error
+        }
     }
 
     static func importRecoveryKey(from source: URL) throws {
