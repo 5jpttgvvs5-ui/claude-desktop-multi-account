@@ -175,7 +175,7 @@ struct ContentView: View {
                         .disabled(m.processInspectionUnavailable || isBusy)
                 }
                 Menu {
-                    Button(m.hasLauncher(a) ? "Recreate launcher" : "Create launcher in Applications") { m.makeLauncher(a) }
+                    Button(m.hasLauncher(a) ? "Recreate launcher" : "Create launcher in Applications") { m.makeLauncher(a) }.disabled(isBusy)
                     Button("Show data folder") {
                         let dir = a.dataDir ?? Paths.appSupport + "/Claude"
                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: dir)])
