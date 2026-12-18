@@ -148,16 +148,17 @@ enum ProfileBackup {
                     continue
                 }
                 let ownerPath = child.appendingPathComponent(scratchOwnerName).path
-                if (try? fm.destinationOfSymbolicLink(atPath: ownerPath)) != nil { continue }
-                if fm.fileExists(atPath: ownerPath) {
-                    guard let ownerAttributes = try? fm.attributesOfItem(atPath: ownerPath),
-                          (ownerAttributes[.type] as? FileAttributeType) == .typeRegular,
-                          ((ownerAttributes[.size] as? NSNumber)?.intValue ?? Int.max) <= 16,
-                          let ownerText = try? String(contentsOfFile: ownerPath, encoding: .utf8),
-                          let ownerPID = Int32(ownerText.trimmingCharacters(in: .whitespacesAndNewlines)),
-                          ownerPID > 0 else { continue }
-                    if processIsAlive(ownerPID, currentPID: currentPID) { continue }
-                }
+                // Never remove a just-created directory whose owner marker is absent:
+                // another app instance may be between mkdir and marker creation.
+                guard fm.fileExists(atPath: ownerPath),
+                      (try? fm.destinationOfSymbolicLink(atPath: ownerPath)) == nil,
+                      let ownerAttributes = try? fm.attributesOfItem(atPath: ownerPath),
+                      (ownerAttributes[.type] as? FileAttributeType) == .typeRegular,
+                      ((ownerAttributes[.size] as? NSNumber)?.intValue ?? Int.max) <= 16,
+                      let ownerText = try? String(contentsOfFile: ownerPath, encoding: .utf8),
+                      let ownerPID = Int32(ownerText.trimmingCharacters(in: .whitespacesAndNewlines)),
+                      ownerPID > 0 else { continue }
+                if processIsAlive(ownerPID, currentPID: currentPID) { continue }
                 do {
                     try fm.removeItem(at: child)
                     removed.append(name)
