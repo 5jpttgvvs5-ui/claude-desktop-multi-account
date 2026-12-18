@@ -352,11 +352,16 @@ final class Manager: ObservableObject {
 
     func openPendingLink(in account: Account) {
         guard !callbackDeliveryInProgress, callbackAwaitingConfirmationFor == nil,
+              profileOperations[account.name] == nil,
               let callback = callbackQueue.items.first else { return }
         callbackDeliveryInProgress = true
+        profileOperations[account.name] = "Opening sign-in…"
         Task { @MainActor in
+            defer {
+                self.profileOperations.removeValue(forKey: account.name)
+                self.callbackDeliveryInProgress = false
+            }
             let delivered = await deliver(callback.url, to: account)
-            callbackDeliveryInProgress = false
             if delivered { callbackAwaitingConfirmationFor = account.name }
         }
     }
@@ -365,7 +370,7 @@ final class Manager: ObservableObject {
     func deliver(_ url: URL, to account: Account) async -> Bool {
         do {
             if try pidNow(account) == nil {
-                try await start(account)
+                try await start(account, allowReservedOperation: true)
                 var foundPID: Int?
                 for _ in 0..<60 {
                     foundPID = try pidNow(account)
@@ -628,16 +633,12 @@ final class Manager: ObservableObject {
     func remove(_ account: Account) {
         guard !startupRecoveryInProgress else { error = "Startup recovery is still running. Try again in a moment."; return }
         guard profileOperations[account.name] == nil else {
-            error = "Wait for the current operation on \(account.name) to finish before removing it."
+            error = "Wait for the current operation on \\(account.name) to finish before removing it."
             return
         }
         let snapshot: [ClaudeProcess]
-        do {
-            snapshot = try processes()
-        } catch {
-            self.error = error.localizedDescription
-            return
-        }
+        do { snapshot = try processes() }
+        catch { self.error = error.localizedDescription; return }
         refresh(using: snapshot)
         guard !processInspectionUnavailable else {
             error = processInspectionWarning ?? "Claude process state is unavailable. Quit Claude and retry."
@@ -646,38 +647,38 @@ final class Manager: ObservableObject {
 
         let directory = ProfileBackup.dataDirectory(for: account)
         if snapshot.contains(where: { ProcessInspector.mayBeUsingProfile($0, dataDirectory: directory) }) {
-            error = "Quit \(account.name) before removing its app copy. The process check found a possible profile conflict."
+            error = "Quit \\(account.name) before removing its app copy. The process check found a possible profile conflict."
             return
         }
-
         let hasAlias = accounts.contains {
             $0.name != account.name && $0.name.caseInsensitiveCompare(account.name) == .orderedSame
         }
-        if !hasAlias {
-            // A different launcher may start Claude after the first snapshot. Recheck
-            // immediately before removing the app bundle, and never treat uncertainty as stopped.
-            let finalSnapshot: [ClaudeProcess]
-            do { finalSnapshot = try processes() }
-            catch { self.error = error.localizedDescription; return }
-            refresh(using: finalSnapshot)
-            guard !processInspectionUnavailable else {
-                error = processInspectionWarning ?? "Claude process state is unavailable. Removal was cancelled."
-                return
+        profileOperations[account.name] = "Removing…"
+        Task { @MainActor in
+            defer { self.profileOperations.removeValue(forKey: account.name) }
+            do {
+                if !hasAlias {
+                    try await Task.detached(priority: .utility) {
+                        // Recheck immediately before deleting the bundle; the first snapshot
+                        // may be stale after the UI confirmation and menu interaction.
+                        let latest = try ProcessInspector.claudeProcesses()
+                        guard !latest.contains(where: {
+                            ProcessInspector.mayBeUsingProfile($0, dataDirectory: directory)
+                        }) else {
+                            throw AppError(message: "A Claude process started while removal was being prepared. The app copy was left untouched.")
+                        }
+                        try AccountFiles.remove(account)
+                    }.value
+                }
+                self.accounts.removeAll { $0.name == account.name }
+                Registry.save(self.accounts)
+                log("removed \\(account.name)")
+            } catch {
+                self.error = error.localizedDescription
             }
-            guard !finalSnapshot.contains(where: {
-                ProcessInspector.mayBeUsingProfile($0, dataDirectory: directory)
-            }) else {
-                error = "A Claude process started while removal was being prepared. The app copy was left untouched."
-                return
-            }
-            do { try AccountFiles.remove(account) }
-            catch { self.error = error.localizedDescription; return }
+            self.refresh()
         }
-        accounts.removeAll { $0.name == account.name }
-        Registry.save(accounts)
-        log("removed \(account.name)")
     }
-
     // MARK: launchers (~/Applications/Claude Multi Account/Claude <name>.app, open claudeaccounts://launch/<name>)
 
     func launcherPath(_ a: Account) -> String { Paths.launchers + "/Claude \(a.name).app" }
