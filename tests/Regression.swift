@@ -189,6 +189,63 @@ struct Regression {
             preconditionFailure("A non-Claude URL was accepted for direct callback dispatch.")
         } catch { }
 
+        // App-copy recovery restores the old bundle if a crash happened between renames.
+        let recoveryAppParent = apps + "/work"
+        let appRollback = recoveryAppParent + "/.Claude-" + UUID().uuidString + ".previous"
+        let appStaging = recoveryAppParent + "/.Claude-" + UUID().uuidString + ".new"
+        try mkdir(appRollback + "/Contents")
+        try (appInfo as NSDictionary).write(to: URL(fileURLWithPath: appRollback + "/Contents/Info.plist"))
+        try mkdir(appStaging)
+        // The old work app was removed above; recovery must restore the valid rollback, then remove the orphan stage.
+        let recoveryLauncher = launchers + "/.Claude-work-" + UUID().uuidString + ".previous.app"
+        let launcherStaging = launchers + "/.Claude-work-" + UUID().uuidString + ".new.app"
+        try makeManagedLauncher(recoveryLauncher, "work")
+        try mkdir(launcherStaging)
+        let recoveredChanges = AccountFiles.recoverInterruptedChanges(
+            for: [profile], root: root, launchers: launchers, processes: []
+        )
+        precondition(recoveredChanges.contains(where: { $0.contains("Recovered the previous Claude app copy") }))
+        precondition(recoveredChanges.contains(where: { $0.contains("Recovered the previous launcher") }))
+        precondition(AccountFiles.ownsCopy(profile, root: root))
+        precondition(AccountFiles.isManagedLauncher(profile, launchers: launchers))
+        precondition(!exists(appRollback) && !exists(appStaging))
+        precondition(!exists(recoveryLauncher) && !exists(launcherStaging))
+
+        // Restore recovery repairs a missing profile from one unambiguous previous folder.
+        let restoreParent = temp + "/restore-recovery"
+        let restoreTarget = restoreParent + "/Claude-work"
+        let restoreRollback = restoreTarget + ".pre-restore-" + UUID().uuidString
+        try mkdir(restoreParent)
+        try mkdir(restoreRollback)
+        try "recover-me".write(toFile: restoreRollback + "/marker.txt", atomically: true, encoding: .utf8)
+        let restoreAccount = Account(name: "work", dataDir: restoreTarget, appPath: profile.appPath)
+        let restoreMessages = ProfileBackup.recoverInterruptedRestores(
+            accounts: [restoreAccount], profileParent: restoreParent, processes: []
+        )
+        precondition(restoreMessages.contains(where: { $0.contains("Recovered the previous work profile") }))
+        precondition(exists(restoreTarget + "/marker.txt") && !exists(restoreRollback))
+
+        // Orphaned scratch folders are removed only when their recorded owner PID has exited.
+        let scratchTemp = temp + "/scratch-temp"
+        let scratchProfiles = temp + "/scratch-profiles"
+        try mkdir(scratchTemp); try mkdir(scratchProfiles)
+        let orphanBackupScratch = scratchTemp + "/claude-multi-account-backup-" + UUID().uuidString
+        let activeBackupScratch = scratchTemp + "/claude-multi-account-backup-" + UUID().uuidString
+        let orphanRestoreScratch = scratchProfiles + "/.claude-restore-" + UUID().uuidString
+        try mkdir(orphanBackupScratch); try mkdir(activeBackupScratch); try mkdir(orphanRestoreScratch)
+        try "2147483647".write(toFile: orphanBackupScratch + "/.cma-owner", atomically: true, encoding: .utf8)
+        try String(getpid()).write(toFile: activeBackupScratch + "/.cma-owner", atomically: true, encoding: .utf8)
+        // A directory without an owner marker is a crash window between mkdir and marker creation.
+        let cleanedScratch = ProfileBackup.cleanupOrphanedScratchDirectories(
+            temporaryDirectory: URL(fileURLWithPath: scratchTemp),
+            profileParent: scratchProfiles,
+            currentPID: Int32(getpid())
+        )
+        precondition(cleanedScratch.contains(orphanBackupScratch.split(separator: "/").last.map(String.init)!))
+        precondition(cleanedScratch.contains(orphanRestoreScratch.split(separator: "/").last.map(String.init)!))
+        precondition(!exists(orphanBackupScratch) && !exists(orphanRestoreScratch))
+        precondition(exists(activeBackupScratch))
+
         let testKey = Data(repeating: 0x5a, count: 32)
         let recoveryDocument = try ProfileBackup.makeRecoveryKeyDocument(keyData: testKey)
         let privateFile = URL(fileURLWithPath: temp).appendingPathComponent("recovery.cmakey")
