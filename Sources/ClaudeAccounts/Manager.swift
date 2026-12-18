@@ -207,7 +207,7 @@ final class Manager: ObservableObject {
         }
     }
 
-    /// True means Launch Services accepted the callback; it does not prove OAuth completed.
+    /// True means macOS accepted a direct PID-targeted Apple Event; it does not prove OAuth completed.
     func deliver(_ url: URL, to account: Account) async -> Bool {
         do {
             if pidNow(account) == nil {
@@ -226,7 +226,9 @@ final class Manager: ObservableObject {
             }
             log("deliver to \(account.name)")
             do {
-                try ClaudeAppleEventDispatcher.send(url, to: pid_t(targetPID))
+                try await Task.detached(priority: .userInitiated) {
+                    try ClaudeAppleEventDispatcher.send(url, to: pid_t(targetPID))
+                }.value
             } catch {
                 throw AppError(message: "macOS could not send the sign-in link directly to \(account.name). Allow Claude Multi Account to control Claude in System Settings → Privacy & Security → Automation, then retry.")
             }
