@@ -125,6 +125,20 @@ final class Manager: ObservableObject {
             throw AppError(message: "Could not clone Claude.app.")
         }
         do {
+            // The APFS clone can take long enough for another launcher to start this profile.
+            // Recheck the live process table immediately before replacing the executable bundle.
+            let latestProcesses = try processes()
+            refresh(using: latestProcesses)
+            guard !processInspectionUnavailable else {
+                throw AppError(message: processInspectionWarning ?? "Claude process state is unavailable; app-copy replacement was cancelled.")
+            }
+            let profileDirectory = ProfileBackup.dataDirectory(for: a)
+            if let runningProcess = latestProcesses.first(where: {
+                ProcessInspector.mayBeUsingProfile($0, dataDirectory: profileDirectory)
+            }) {
+                throw AppError(message: "\(a.name) started while its app copy was being prepared (PID \(runningProcess.pid)). The existing app copy was left untouched.")
+            }
+
             if fm.fileExists(atPath: a.appPath) {
                 try fm.moveItem(atPath: a.appPath, toPath: rollback)
                 movedCurrent = true

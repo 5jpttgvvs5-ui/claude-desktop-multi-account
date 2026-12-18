@@ -57,7 +57,15 @@ func log(_ message: String) {
 /// accounts.tsv: name <TAB> data dir ("-" = Claude default) <TAB> app path
 enum Registry {
     static func load() -> [Account] {
-        guard let text = try? String(contentsOfFile: Paths.registry, encoding: .utf8) else { return [] }
+        // Treat the registry as untrusted local input. Refuse symlinks, non-regular files,
+        // and oversized files rather than following an arbitrary path or parsing unbounded data.
+        let fm = FileManager.default
+        guard (try? fm.destinationOfSymbolicLink(atPath: Paths.root)) == nil,
+              (try? fm.destinationOfSymbolicLink(atPath: Paths.registry)) == nil,
+              let attributes = try? fm.attributesOfItem(atPath: Paths.registry),
+              (attributes[.type] as? FileAttributeType) == .typeRegular,
+              ((attributes[.size] as? NSNumber)?.intValue ?? Int.max) <= 1_048_576,
+              let text = try? String(contentsOfFile: Paths.registry, encoding: .utf8) else { return [] }
         var seen = Set<String>()
         return text.split(separator: "\n").compactMap { line in
             guard !line.hasPrefix("#") else { return nil }
