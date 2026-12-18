@@ -7,14 +7,38 @@ struct ClaudeProcess {
     let arguments: [String]?
 }
 
+struct ProcessListing {
+    let pid: Int32
+    let command: String
+}
+
 enum ClaudeProfileArgument: Equatable {
     case missing
     case value(String)
     case invalid
 }
 
+enum ProcessInspectionError: LocalizedError {
+    case enumerationFailed
+    case malformedProcessList
+    case identityUnavailable(Int32)
+    case argumentsUnavailable(Int32)
+
+    var errorDescription: String? {
+        switch self {
+        case .enumerationFailed:
+            return "macOS could not enumerate running processes. Claude actions are disabled until process inspection works again."
+        case .malformedProcessList:
+            return "macOS returned an unreadable process list. Claude actions are disabled until process inspection works again."
+        case .identityUnavailable(let pid):
+            return "Claude may be running (PID \(pid)), but macOS would not reveal its executable path. Close Claude or retry after permissions are restored."
+        case .argumentsUnavailable(let pid):
+            return "Claude is running (PID \(pid)), but its launch arguments cannot be verified. Quit that process before changing or launching profiles."
+        }
+    }
+}
+
 enum ClaudeLaunchArguments {
-    /// Parse argv, not a shell-rendered command string. This preserves spaces and quoting exactly.
     static func profileDirectory(in arguments: [String]) -> ClaudeProfileArgument {
         var values: [String] = []
         var index = 0
@@ -40,33 +64,74 @@ enum ClaudeLaunchArguments {
 }
 
 enum ProcessInspector {
-    /// Use ps only to enumerate PIDs. Executable paths and argv are read from kernel process APIs,
-    /// avoiding lossy parsing of ps's human-readable command column.
-    static func claudeProcesses() -> [ClaudeProcess] {
+    /// A failed process query is an error, never an empty process list.
+    static func claudeProcesses() throws -> [ClaudeProcess] {
         let task = Process()
         let pipe = Pipe()
         task.executableURL = URL(fileURLWithPath: "/bin/ps")
-        task.arguments = ["-axo", "pid="]
+        task.arguments = ["-axo", "pid=,comm="]
         task.standardOutput = pipe
         task.standardError = FileHandle.nullDevice
-        guard (try? task.run()) != nil else { return [] }
+        do { try task.run() } catch { throw ProcessInspectionError.enumerationFailed }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         task.waitUntilExit()
-        guard task.terminationStatus == 0 else { return [] }
+        guard task.terminationStatus == 0 else { throw ProcessInspectionError.enumerationFailed }
 
-        let pids = String(decoding: data, as: UTF8.self)
-            .split(whereSeparator: \.isWhitespace)
-            .compactMap { Int32($0) }
+        let listings = try parseProcessList(String(decoding: data, as: UTF8.self))
+        var result: [ClaudeProcess] = []
+        for item in listings where isClaudeCandidate(item.command) {
+            guard let path = executablePath(for: item.pid) else {
+                throw ProcessInspectionError.identityUnavailable(item.pid)
+            }
+            guard path.hasSuffix("/Contents/MacOS/Claude") else { continue }
+            guard let args = processArguments(for: item.pid) else {
+                throw ProcessInspectionError.argumentsUnavailable(item.pid)
+            }
+            result.append(ClaudeProcess(pid: Int(item.pid), executablePath: path, arguments: args))
+        }
+        return result
+    }
 
-        return pids.compactMap { pid in
-            guard let path = executablePath(for: pid),
-                  path.hasSuffix("/Contents/MacOS/Claude") else { return nil }
-            return ClaudeProcess(pid: Int(pid), executablePath: path, arguments: processArguments(for: pid))
+    static func parseProcessList(_ text: String) throws -> [ProcessListing] {
+        var result: [ProcessListing] = []
+        for rawLine in text.split(separator: "\n", omittingEmptySubsequences: true) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            guard let boundary = line.firstIndex(where: \.isWhitespace) else { continue }
+            guard let pid = Int32(line[..<boundary]), pid > 0 else { continue }
+            let command = line[boundary...].trimmingCharacters(in: .whitespaces)
+            guard !command.isEmpty else { continue }
+            result.append(ProcessListing(pid: pid, command: command))
+        }
+        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && result.isEmpty {
+            throw ProcessInspectionError.malformedProcessList
+        }
+        return result
+    }
+
+    private static func isClaudeCandidate(_ command: String) -> Bool {
+        command == "Claude" || command.hasSuffix("/Contents/MacOS/Claude") ||
+        URL(fileURLWithPath: command).lastPathComponent == "Claude"
+    }
+
+    static func mayBeUsingProfile(_ process: ClaudeProcess, dataDirectory: String) -> Bool {
+        guard process.executablePath.hasSuffix("/Contents/MacOS/Claude") else { return false }
+        guard let arguments = process.arguments else { return true }
+        guard !arguments.contains(where: { $0 == "--type" || $0.hasPrefix("--type=") }) else { return false }
+        switch ClaudeLaunchArguments.profileDirectory(in: arguments) {
+        case .missing:
+            let defaultDirectory = Paths.appSupport + "/Claude"
+            return URL(fileURLWithPath: dataDirectory).standardizedFileURL.path ==
+                   URL(fileURLWithPath: defaultDirectory).standardizedFileURL.path
+        case .value(let actual):
+            return URL(fileURLWithPath: actual).standardizedFileURL.path ==
+                   URL(fileURLWithPath: dataDirectory).standardizedFileURL.path
+        case .invalid:
+            return true
         }
     }
 
     private static func executablePath(for pid: Int32) -> String? {
-        var buffer = [CChar](repeating: 0, count: 4096) // 4 * MAXPATHLEN on macOS
+        var buffer = [CChar](repeating: 0, count: 4096)
         let length = buffer.withUnsafeMutableBufferPointer { storage in
             proc_pidpath(pid, storage.baseAddress, UInt32(storage.count))
         }
@@ -74,7 +139,6 @@ enum ProcessInspector {
         return String(cString: buffer)
     }
 
-    /// KERN_PROCARGS2 gives argv as NUL-separated byte strings, preserving spaces in arguments.
     private static func processArguments(for pid: Int32) -> [String]? {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0
@@ -99,7 +163,6 @@ enum ProcessInspector {
         guard argc > 0, argc < 4096 else { return nil }
 
         var cursor = MemoryLayout<Int32>.size
-        // Skip the executable path and zero padding before argv.
         while cursor < bytes.count, bytes[cursor] != 0 { cursor += 1 }
         while cursor < bytes.count, bytes[cursor] == 0 { cursor += 1 }
 

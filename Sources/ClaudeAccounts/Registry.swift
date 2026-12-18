@@ -58,13 +58,27 @@ func log(_ message: String) {
 enum Registry {
     static func load() -> [Account] {
         guard let text = try? String(contentsOfFile: Paths.registry, encoding: .utf8) else { return [] }
+        var seen = Set<String>()
         return text.split(separator: "\n").compactMap { line in
             guard !line.hasPrefix("#") else { return nil }
-            let f = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
-            guard f.count == 3, validName(f[0]) else { return nil }
-            return Account(name: f[0], dataDir: f[1] == "-" ? nil : f[1],
-                           appPath: f[1] == "-" ? (Paths.sourceApp ?? f[2]) : f[2])
+            let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            guard fields.count == 3, validName(fields[0]) else { return nil }
+            guard seen.insert(fields[0].lowercased()).inserted else { return nil }
+
+            if fields[1] == "-" {
+                guard let installed = Paths.sourceApp, fields[2] == installed else { return nil }
+                return Account(name: fields[0], dataDir: nil, appPath: installed)
+            }
+
+            let expectedData = Paths.appSupport + "/Claude-" + fields[0]
+            let expectedApp = Paths.apps + "/" + fields[0] + "/Claude.app"
+            guard URL(fileURLWithPath: fields[1]).standardizedFileURL.path ==
+                    URL(fileURLWithPath: expectedData).standardizedFileURL.path,
+                  URL(fileURLWithPath: fields[2]).standardizedFileURL.path ==
+                    URL(fileURLWithPath: expectedApp).standardizedFileURL.path else { return nil }
+            return Account(name: fields[0], dataDir: expectedData, appPath: expectedApp)
         }
+
     }
 
     static func save(_ accounts: [Account]) {

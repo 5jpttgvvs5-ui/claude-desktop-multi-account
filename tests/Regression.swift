@@ -81,6 +81,21 @@ struct Regression {
         precondition(ClaudeLaunchArguments.profileDirectory(in: ["Claude", "--user-data-dir="]) == .invalid)
         precondition(ClaudeLaunchArguments.profileDirectory(in: ["Claude", "--user-data-dir=a", "--user-data-dir=b"]) == .invalid)
 
+        let processLines = try ProcessInspector.parseProcessList(" 123 /Applications/Claude.app/Contents/MacOS/Claude\n 456 Claude Helper\n")
+        precondition(processLines.count == 2 && processLines[0].pid == 123)
+        precondition(ProcessInspector.parseProcessList(" ").isEmpty)
+
+        let syntheticMain = ClaudeProcess(pid: 123, executablePath: "/Applications/Claude.app/Contents/MacOS/Claude",
+                                          arguments: ["Claude", "--user-data-dir=/Users/test/profile"])
+        let syntheticUnknown = ClaudeProcess(pid: 124, executablePath: "/Applications/Claude.app/Contents/MacOS/Claude",
+                                              arguments: nil)
+        let syntheticHelper = ClaudeProcess(pid: 125, executablePath: "/Applications/Claude.app/Contents/MacOS/Claude",
+                                             arguments: ["Claude", "--type=renderer"])
+        precondition(ProcessInspector.mayBeUsingProfile(syntheticMain, dataDirectory: "/Users/test/profile"))
+        precondition(!ProcessInspector.mayBeUsingProfile(syntheticMain, dataDirectory: "/Users/test/other"))
+        precondition(ProcessInspector.mayBeUsingProfile(syntheticUnknown, dataDirectory: "/Users/test/other"))
+        precondition(!ProcessInspector.mayBeUsingProfile(syntheticHelper, dataDirectory: "/Users/test/profile"))
+
         var queue = CallbackQueue(capacity: 2, lifetime: 60)
         let callbackA = URL(string: "claude://login/callback?code=first")!
         let callbackB = URL(string: "claude://login/callback?code=second")!
@@ -95,6 +110,12 @@ struct Regression {
         precondition(queue.items.first?.url == callbackB)
         queue.expire(now: now.addingTimeInterval(100))
         precondition(queue.items.isEmpty)
+
+        var confirmingQueue = CallbackQueue(capacity: 2, lifetime: 60)
+        _ = confirmingQueue.enqueue(callbackA, now: now)
+        _ = confirmingQueue.enqueue(callbackB, now: now)
+        confirmingQueue.expire(now: now.addingTimeInterval(100), preservingFirst: true)
+        precondition(confirmingQueue.items.count == 1 && confirmingQueue.items[0].url == callbackA)
 
         // Verify the standard GURL event is addressed to a kernel process ID,
         // not to an app bundle identifier that Launch Services could resolve elsewhere.

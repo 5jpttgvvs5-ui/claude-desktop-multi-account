@@ -32,6 +32,8 @@ final class Manager: ObservableObject {
     @Published var showAdd = false
     @Published private var callbackQueue = CallbackQueue()
     @Published private(set) var callbackDeliveryInProgress = false
+    @Published private(set) var callbackAwaitingConfirmationFor: String?
+    @Published private(set) var processInspectionUnavailable = false
 
     var pendingCallbacks: [PendingCallback] { callbackQueue.items }
     var pendingLink: URL? { callbackQueue.items.first?.url }
@@ -41,7 +43,7 @@ final class Manager: ObservableObject {
 
     // MARK: process state
 
-    private func processes() -> [ClaudeProcess] { ProcessInspector.claudeProcesses() }
+    private func processes() throws -> [ClaudeProcess] { try ProcessInspector.claudeProcesses() }
 
     private func pid(of account: Account, in processes: [ClaudeProcess]) -> Int? {
         let expected = URL(fileURLWithPath: account.appPath + "/Contents/MacOS/Claude").standardizedFileURL.path
@@ -76,16 +78,21 @@ final class Manager: ObservableObject {
         }.map(\.pid)
     }
 
+    private func refresh(using processes: [ClaudeProcess]) {
+        processInspectionUnavailable = false
+        var detected: [String: Int] = [:]
+        for account in accounts {
+            if let pid = pid(of: account, in: processes) { detected[account.name] = pid }
+        }
+        if detected != running { running = detected }
+    }
+
     func refresh() {
         expirePendingCallbacks()
-        let procs = processes()
-        var r: [String: Int] = [:]
-        for a in accounts { if let p = pid(of: a, in: procs) { r[a.name] = p } }
-        // README screenshots only: CLAUDE_MULTI_ACCOUNT_DEMO_RUNNING=name1,name2 shows those accounts as running
-        for n in (ProcessInfo.processInfo.environment["CLAUDE_MULTI_ACCOUNT_DEMO_RUNNING"] ?? "").split(separator: ",") { r[String(n)] = 1 }
-        if r != running { running = r }
-        let h = currentHandler()
-        if h != handler { handler = h }
+        do { refresh(using: try processes()) }
+        catch { processInspectionUnavailable = true }
+        let current = currentHandler()
+        if current != handler { handler = current }
     }
 
     // MARK: copies of Claude.app
@@ -95,27 +102,42 @@ final class Manager: ObservableObject {
     }
 
     private func clone(_ a: Account) throws {
-        guard let src = Paths.sourceApp else { throw AppError(message: "Claude.app was not found in /Applications.") }
-        try FileManager.default.createDirectory(atPath: (a.appPath as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        guard let src = Paths.sourceApp,
+              (try? FileManager.default.destinationOfSymbolicLink(atPath: src)) == nil,
+              bundleIdentifier(src) == Paths.claudeBundleID else {
+            throw AppError(message: "The source Claude app is missing, redirected, or has an unexpected bundle identifier.")
+        }
+        let parent = (a.appPath as NSString).deletingLastPathComponent
+        try FileManager.default.createDirectory(atPath: parent, withIntermediateDirectories: true)
         let fm = FileManager.default
-        let tmp = a.appPath + ".new"
-        let backup = a.appPath + ".previous"
-        try AccountFiles.removeIfPresent(tmp)
-        try AccountFiles.removeIfPresent(backup)
-        // cp -c = APFS clone: fast, space-efficient, and preserves the source bundle signature.
-        guard run("/bin/cp", ["-Rc", src, tmp]).status == 0 else {
-            throw AppError(message: "Could not copy Claude.app.")
+        let suffix = UUID().uuidString
+        let temporary = parent + "/.Claude-" + suffix + ".new"
+        let rollback = parent + "/.Claude-" + suffix + ".previous"
+        var movedCurrent = false
+        var installedNew = false
+        guard run("/bin/cp", ["-Rc", src, temporary]).status == 0 else {
+            throw AppError(message: "Could not clone Claude.app.")
         }
         do {
-            if fm.fileExists(atPath: a.appPath) { try fm.moveItem(atPath: a.appPath, toPath: backup) }
-            try fm.moveItem(atPath: tmp, toPath: a.appPath)
-            try AccountFiles.removeIfPresent(backup)
+            if fm.fileExists(atPath: a.appPath) {
+                try fm.moveItem(atPath: a.appPath, toPath: rollback)
+                movedCurrent = true
+            }
+            try fm.moveItem(atPath: temporary, toPath: a.appPath)
+            installedNew = true
+            if movedCurrent { try fm.removeItem(atPath: rollback) }
         } catch {
-            try? AccountFiles.removeIfPresent(a.appPath)
-            if fm.fileExists(atPath: backup) { try? fm.moveItem(atPath: backup, toPath: a.appPath) }
-            try? AccountFiles.removeIfPresent(tmp)
+            if installedNew { try? fm.removeItem(atPath: a.appPath) }
+            if movedCurrent, fm.fileExists(atPath: rollback) {
+                try? fm.moveItem(atPath: rollback, toPath: a.appPath)
+            }
+            try? fm.removeItem(atPath: temporary)
             throw error
         }
+    }
+
+    private func bundleIdentifier(_ app: String) -> String? {
+        NSDictionary(contentsOfFile: app + "/Contents/Info.plist")?["CFBundleIdentifier"] as? String
     }
 
     private func validateAppPath(_ a: Account) throws {
@@ -152,16 +174,21 @@ final class Manager: ObservableObject {
     // MARK: starting accounts
 
     func start(_ a: Account) throws {
-        refresh()
-        if running[a.name] != nil {
+        let snapshot = try processes()
+        refresh(using: snapshot)
+
+        if pid(of: a, in: snapshot) != nil {
             try validateAppPath(a)
             let result = run("/usr/bin/open", ["-a", a.appPath])
             guard result.status == 0 else { throw AppError(message: "macOS could not show \(a.name).") }
             return
         }
-        if let dd = a.dataDir, let other = dirUsers(dd).first {
-            throw AppError(message: "\(a.name) is already running through another launcher (pid \(other)). Quit it first, so one data folder is never opened twice.")
+
+        let targetDirectory = a.dataDir ?? (Paths.appSupport + "/Claude")
+        if let conflicting = snapshot.first(where: { ProcessInspector.mayBeUsingProfile($0, dataDirectory: targetDirectory) }) {
+            throw AppError(message: "\(a.name) may already be using its data folder (PID \(conflicting.pid)), or its launch arguments cannot be verified. Quit that Claude process before starting this profile.")
         }
+
         try ensureCopy(a)
         log("start \(a.name)")
         let result: (status: Int32, out: String)
@@ -180,7 +207,7 @@ final class Manager: ObservableObject {
 
     /// Dispatch pending callbacks in FIFO order. URLs remain in memory only.
     private func enqueueCallback(_ url: URL) {
-        switch callbackQueue.enqueue(url, now: Date()) {
+        switch callbackQueue.enqueue(url, now: Date(), preservingFirst: callbackAwaitingConfirmationFor != nil) {
         case .added, .duplicate, .notClaudeURL: break
         case .full:
             error = "Too many sign-in links arrived. Finish or cancel a pending link first."
@@ -188,40 +215,55 @@ final class Manager: ObservableObject {
     }
 
     private func expirePendingCallbacks() {
-        guard !callbackDeliveryInProgress else { return }
+        guard !callbackDeliveryInProgress, callbackAwaitingConfirmationFor == nil else { return }
         callbackQueue.expire(now: Date())
     }
 
     func cancelPendingLink() {
         guard !callbackDeliveryInProgress else { return }
         callbackQueue.removeFirst()
+        callbackAwaitingConfirmationFor = nil
+    }
+
+    func confirmCallbackCompleted() {
+        guard callbackAwaitingConfirmationFor != nil, !callbackDeliveryInProgress else { return }
+        callbackQueue.removeFirst()
+        callbackAwaitingConfirmationFor = nil
+        expirePendingCallbacks()
+    }
+
+    func retryCallbackDelivery() {
+        guard callbackAwaitingConfirmationFor != nil, !callbackDeliveryInProgress else { return }
+        callbackAwaitingConfirmationFor = nil
     }
 
     func openPendingLink(in account: Account) {
-        guard !callbackDeliveryInProgress, let callback = callbackQueue.items.first else { return }
+        guard !callbackDeliveryInProgress, callbackAwaitingConfirmationFor == nil,
+              let callback = callbackQueue.items.first else { return }
         callbackDeliveryInProgress = true
         Task { @MainActor in
             let delivered = await deliver(callback.url, to: account)
             callbackDeliveryInProgress = false
-            if delivered { callbackQueue.removeFirst(if: callback.id) }
+            if delivered { callbackAwaitingConfirmationFor = account.name }
         }
     }
 
     /// True means macOS accepted a direct PID-targeted Apple Event; it does not prove OAuth completed.
     func deliver(_ url: URL, to account: Account) async -> Bool {
         do {
-            if pidNow(account) == nil {
+            if try pidNow(account) == nil {
                 try start(account)
-                var up = false
+                var foundPID: Int?
                 for _ in 0..<60 {
-                    if pidNow(account) != nil { up = true; break }
-                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    foundPID = try pidNow(account)
+                    if foundPID != nil { break }
+                    try await Task.sleep(nanoseconds: 500_000_000)
                 }
-                guard up else { throw AppError(message: "\(account.name) did not start with its expected profile.") }
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard foundPID != nil else { throw AppError(message: "\(account.name) did not start with its expected profile.") }
+                try await Task.sleep(nanoseconds: 2_000_000_000)
             }
             try validateAppPath(account)
-            guard let targetPID = pidNow(account) else {
+            guard let targetPID = try pidNow(account) else {
                 throw AppError(message: "\(account.name) is no longer running with its expected profile.")
             }
             log("deliver to \(account.name)")
@@ -241,33 +283,34 @@ final class Manager: ObservableObject {
         }
     }
 
-    private func pidNow(_ a: Account) -> Int? { pid(of: a, in: processes()) }
+    private func pidNow(_ account: Account) throws -> Int? {
+        let snapshot = try processes()
+        refresh(using: snapshot)
+        return pid(of: account, in: snapshot)
+    }
 
-    private func profileIsRunning(_ account: Account) -> Bool {
-        let current = processes().filter { $0.executablePath.hasSuffix("/Contents/MacOS/Claude") }
-        if account.dataDir != nil {
-            return !dirUsers(ProfileBackup.dataDirectory(for: account)).isEmpty
-        }
-        // Unknown argv is treated as a possible default-profile process, so backup/restore fails closed.
-        return current.contains { process in
-            guard let args = process.arguments else { return true }
-            guard !args.contains(where: { $0 == "--type" || $0.hasPrefix("--type=") }) else { return false }
-            return ClaudeLaunchArguments.profileDirectory(in: args) == .missing
-        }
+    private func profileIsRunning(_ account: Account) throws -> Bool {
+        let directory = ProfileBackup.dataDirectory(for: account)
+        return try processes().contains { ProcessInspector.mayBeUsingProfile($0, dataDirectory: directory) }
     }
 
     func backupProfile(_ account: Account) {
-        refresh()
-        guard !profileIsRunning(account) else {
-            error = "Quit \(account.name) before backing up its profile."
-            return
-        }
+        do {
+            guard try !profileIsRunning(account) else {
+                error = "Quit \(account.name) before backing up its profile."
+                return
+            }
+        } catch { self.error = error.localizedDescription; return }
+
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "Claude-\(account.name)-backup.cmabackup"
         panel.allowedContentTypes = [UTType(filenameExtension: "cmabackup") ?? .data]
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let destination = panel.url else { return }
         do {
+            guard try !profileIsRunning(account) else {
+                throw AppError(message: "\(account.name) started while the backup dialog was open. Quit it and retry.")
+            }
             try ProfileBackup.createBackup(
                 profileDirectory: ProfileBackup.dataDirectory(for: account),
                 account: account,
@@ -277,11 +320,12 @@ final class Manager: ObservableObject {
     }
 
     func restoreProfile(_ account: Account) {
-        refresh()
-        guard !profileIsRunning(account) else {
-            error = "Quit \(account.name) before restoring its profile."
-            return
-        }
+        do {
+            guard try !profileIsRunning(account) else {
+                error = "Quit \(account.name) before restoring its profile."
+                return
+            }
+        } catch { self.error = error.localizedDescription; return }
         let confirmation = NSAlert()
         confirmation.messageText = "Restore \(account.name)'s Claude profile?"
         confirmation.informativeText = "The current profile folder will be moved to a separate rollback folder. Restore is allowed only while Claude is stopped."
@@ -296,6 +340,9 @@ final class Manager: ObservableObject {
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let source = panel.url else { return }
         do {
+            guard try !profileIsRunning(account) else {
+                throw AppError(message: "\(account.name) started while the restore dialog was open. Quit it and retry.")
+            }
             try ProfileBackup.restoreBackup(
                 from: source,
                 profileDirectory: ProfileBackup.dataDirectory(for: account),

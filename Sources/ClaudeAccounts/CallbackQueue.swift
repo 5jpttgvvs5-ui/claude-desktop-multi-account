@@ -27,18 +27,24 @@ struct CallbackQueue {
         self.lifetime = lifetime
     }
 
-    mutating func enqueue(_ url: URL, now: Date = Date()) -> EnqueueResult {
+    mutating func enqueue(_ url: URL, now: Date = Date(), preservingFirst: Bool = false) -> EnqueueResult {
         guard url.scheme?.lowercased() == "claude" else { return .notClaudeURL }
-        expire(now: now)
+        expire(now: now, preservingFirst: preservingFirst)
         guard !items.contains(where: { $0.url == url }) else { return .duplicate }
         guard items.count < capacity else { return .full }
         items.append(PendingCallback(url: url, receivedAt: now))
         return .added
     }
 
-    mutating func expire(now: Date = Date()) {
+    mutating func expire(now: Date = Date(), preservingFirst: Bool = false) {
         let cutoff = now.addingTimeInterval(-lifetime)
-        items.removeAll { $0.receivedAt < cutoff }
+        if preservingFirst, !items.isEmpty {
+            let first = items.removeFirst()
+            items.removeAll { $0.receivedAt < cutoff }
+            items.insert(first, at: 0)
+        } else {
+            items.removeAll { $0.receivedAt < cutoff }
+        }
     }
 
     mutating func removeFirst() {
