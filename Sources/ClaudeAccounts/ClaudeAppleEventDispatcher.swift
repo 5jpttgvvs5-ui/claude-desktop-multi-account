@@ -49,9 +49,7 @@ enum ClaudeAppleEventDispatcher {
         // requested because URL handlers are not required to return an application reply.
         _ = try event.sendEvent(options: [.noReply, .canInteract], timeout: 10)
 
-        // Bring the exact selected process forward without asking Launch Services to
-        // resolve the claude:// scheme again.
-        _ = NSRunningApplication(processIdentifier: processIdentifier)?
-            .activate(options: [.activateIgnoringOtherApps])
+        // The manager activates the selected process on its main actor after this
+        // background send has completed.
     }
 }

@@ -63,7 +63,6 @@ final class Manager: ObservableObject {
     }
 
     private func refresh(using processes: [ClaudeProcess]) {
-    private func refresh(using processes: [ClaudeProcess]) {
         processInspectionUnavailable = false
         var detected: [String: Int] = [:]
         for account in accounts {
@@ -253,9 +252,23 @@ final class Manager: ObservableObject {
             }
             log("deliver to \(account.name)")
             do {
+                let expectedExecutable = account.appPath + "/Contents/MacOS/Claude"
+                let expectedDataDirectory = ProfileBackup.dataDirectory(for: account)
                 try await Task.detached(priority: .userInitiated) {
+                    let latestProcesses = try ProcessInspector.claudeProcesses()
+                    guard latestProcesses.contains(where: {
+                        ProcessInspector.matchesProfile(
+                            $0,
+                            pid: targetPID,
+                            executablePath: expectedExecutable,
+                            dataDirectory: expectedDataDirectory
+                        )
+                    }) else {
+                        throw AppError(message: "The selected Claude process changed before the sign-in link could be sent. Choose the account again and retry.")
+                    }
                     try ClaudeAppleEventDispatcher.send(url, to: pid_t(targetPID))
                 }.value
+                _ = NSRunningApplication(processIdentifier: pid_t(targetPID))?.activate(options: [])
             } catch {
                 throw AppError(message: "macOS could not send the sign-in link directly to \(account.name). Allow Claude Multi Account to control Claude in System Settings → Privacy & Security → Automation, then retry.")
             }

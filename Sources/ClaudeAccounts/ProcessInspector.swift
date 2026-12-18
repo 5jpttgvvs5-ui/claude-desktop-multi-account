@@ -113,6 +113,29 @@ enum ProcessInspector {
         URL(fileURLWithPath: command).lastPathComponent == "Claude"
     }
 
+    static func matchesProfile(
+        _ process: ClaudeProcess,
+        pid: Int,
+        executablePath: String,
+        dataDirectory: String
+    ) -> Bool {
+        guard process.pid == pid,
+              process.executablePath == URL(fileURLWithPath: executablePath).standardizedFileURL.path,
+              let arguments = process.arguments,
+              !arguments.contains(where: { $0 == "--type" || $0.hasPrefix("--type=") }) else { return false }
+        switch ClaudeLaunchArguments.profileDirectory(in: arguments) {
+        case .missing:
+            let defaultDirectory = Paths.appSupport + "/Claude"
+            return URL(fileURLWithPath: dataDirectory).standardizedFileURL.path ==
+                   URL(fileURLWithPath: defaultDirectory).standardizedFileURL.path
+        case .value(let actual):
+            return URL(fileURLWithPath: actual).standardizedFileURL.path ==
+                   URL(fileURLWithPath: dataDirectory).standardizedFileURL.path
+        case .invalid:
+            return false
+        }
+    }
+
     static func mayBeUsingProfile(_ process: ClaudeProcess, dataDirectory: String) -> Bool {
         guard process.executablePath.hasSuffix("/Contents/MacOS/Claude") else { return false }
         guard let arguments = process.arguments else { return true }

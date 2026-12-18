@@ -100,6 +100,18 @@ struct Regression {
         precondition(!ProcessInspector.mayBeUsingProfile(syntheticMain, dataDirectory: "/Users/test/other"))
         precondition(ProcessInspector.mayBeUsingProfile(syntheticUnknown, dataDirectory: "/Users/test/other"))
         precondition(!ProcessInspector.mayBeUsingProfile(syntheticHelper, dataDirectory: "/Users/test/profile"))
+        precondition(ProcessInspector.matchesProfile(
+            syntheticMain,
+            pid: 123,
+            executablePath: "/Applications/Claude.app/Contents/MacOS/Claude",
+            dataDirectory: "/Users/test/profile"
+        ))
+        precondition(!ProcessInspector.matchesProfile(
+            syntheticMain,
+            pid: 124,
+            executablePath: "/Applications/Claude.app/Contents/MacOS/Claude",
+            dataDirectory: "/Users/test/profile"
+        ))
 
         var queue = CallbackQueue(capacity: 2, lifetime: 60)
         let callbackA = URL(string: "claude://login/callback?code=first")!
