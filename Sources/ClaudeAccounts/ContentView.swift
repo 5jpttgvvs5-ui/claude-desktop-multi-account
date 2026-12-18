@@ -152,7 +152,7 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(a.name).font(.system(size: 16, weight: .semibold))
                     HStack(spacing: 5) {
-                        Circle().fill(isUp ? Color.green : Color.secondary.opacity(0.45)).frame(width: 6, height: 6)
+                        Circle().fill(m.processInspectionUnavailable ? Color.orange : (isUp ? Color.green : Color.secondary.opacity(0.45))).frame(width: 6, height: 6)
                         Text(m.processInspectionUnavailable ? "Status unavailable" : (isUp ? "Running" : "Not running")).font(.system(size: 11, weight: .medium))
                             .foregroundStyle(m.processInspectionUnavailable ? Color.orange : (isUp ? Color.green : Color.secondary))
                     }
@@ -161,9 +161,9 @@ struct ContentView: View {
                 }
                 Spacer()
                 if m.pendingLink != nil {
-                    Button(m.callbackDeliveryInProgress ? "Opening…" : "Open link") { m.openPendingLink(in: a) }
+                    Button(m.callbackAwaitingConfirmationFor != nil ? "Sent" : (m.callbackDeliveryInProgress ? "Opening…" : "Open link")) { m.openPendingLink(in: a) }
                         .buttonStyle(.borderedProminent).controlSize(.large)
-                        .disabled(m.callbackDeliveryInProgress)
+                        .disabled(m.callbackDeliveryInProgress || m.callbackAwaitingConfirmationFor != nil || m.processInspectionUnavailable)
                 } else {
                     Button(isUp ? "Show" : "Start") { m.startReportingErrors(a) }
                         .buttonStyle(.bordered).controlSize(.large).foregroundStyle(isUp ? Color.primary : Color.accentColor)

@@ -12,8 +12,12 @@ enum AccountFiles {
         let app = directory + "/Claude.app"
         guard account.dataDir != nil, Registry.validName(account.name),
               account.appPath == app,
-              ![root, apps, directory, app, app + "/Contents", app + "/Contents/Info.plist"].contains(where: isLink),
-              let info = NSDictionary(contentsOfFile: app + "/Contents/Info.plist") as? [String: Any],
+              ![root, apps, directory, app, app + "/Contents", app + "/Contents/Info.plist"].contains(where: isLink) else {
+            return false
+        }
+        // A not-yet-created bundle is a safe managed destination; an existing bundle must identify as Claude.
+        guard FileManager.default.fileExists(atPath: app) else { return true }
+        guard let info = NSDictionary(contentsOfFile: app + "/Contents/Info.plist") as? [String: Any],
               info["CFBundleIdentifier"] as? String == Paths.claudeBundleID else { return false }
         return true
     }

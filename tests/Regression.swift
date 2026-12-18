@@ -46,6 +46,9 @@ struct Regression {
         try mkdir(profile.appPath + "/Contents")
         let appInfo: [String: Any] = ["CFBundleIdentifier": Paths.claudeBundleID]
         try (appInfo as NSDictionary).write(to: URL(fileURLWithPath: profile.appPath + "/Contents/Info.plist"))
+        precondition(AccountFiles.ownsCopy(profile, root: root))
+        let notYetCloned = Account(name: "later", dataDir: data, appPath: apps + "/later/Claude.app")
+        precondition(AccountFiles.ownsCopy(notYetCloned, root: root))
         try mkdir(apps + "/work/sibling")
         let workLauncher = launchers + "/Claude work.app"
         try makeManagedLauncher(workLauncher, "work")
