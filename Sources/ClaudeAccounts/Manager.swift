@@ -62,22 +62,7 @@ final class Manager: ObservableObject {
         }?.pid
     }
 
-    /// Find processes using a data directory even when launched outside this manager.
-    private func dirUsers(_ directory: String) -> [Int] {
-        let expected = URL(fileURLWithPath: directory).standardizedFileURL.path
-        return processes().filter { process in
-            guard process.executablePath.hasSuffix("/Contents/MacOS/Claude") else { return false }
-            // If argv cannot be inspected, fail closed: do not start another profile while a
-            // potentially conflicting Claude main process is visible.
-            guard let arguments = process.arguments else { return true }
-            guard !arguments.contains(where: { $0 == "--type" || $0.hasPrefix("--type=") }) else { return false }
-            guard case .value(let actual) = ClaudeLaunchArguments.profileDirectory(in: arguments) else {
-                return false
-            }
-            return URL(fileURLWithPath: actual).standardizedFileURL.path == expected
-        }.map(\.pid)
-    }
-
+    private func refresh(using processes: [ClaudeProcess]) {
     private func refresh(using processes: [ClaudeProcess]) {
         processInspectionUnavailable = false
         var detected: [String: Int] = [:]
@@ -418,17 +403,32 @@ final class Manager: ObservableObject {
     }
 
     /// Removes the account entry, its copy of Claude.app and its launcher. The data folder (the sign-in) is kept.
-    func remove(_ a: Account) {
-        refresh()
-        guard running[a.name] == nil else { error = "Quit \(a.name) first."; return }
-        // Older registries could contain names differing only in case on a case-insensitive volume.
-        let hasAlias = accounts.contains { $0.name != a.name && $0.name.caseInsensitiveCompare(a.name) == .orderedSame }
+    func remove(_ account: Account) {
+        let snapshot: [ClaudeProcess]
+        do {
+            snapshot = try processes()
+        } catch {
+            self.error = error.localizedDescription
+            return
+        }
+        refresh(using: snapshot)
+
+        let directory = ProfileBackup.dataDirectory(for: account)
+        if snapshot.contains(where: { ProcessInspector.mayBeUsingProfile($0, dataDirectory: directory) }) {
+            error = "Quit \(account.name) before removing its app copy. The process check found a possible profile conflict."
+            return
+        }
+
+        let hasAlias = accounts.contains {
+            $0.name != account.name && $0.name.caseInsensitiveCompare(account.name) == .orderedSame
+        }
         if !hasAlias {
-            do { try AccountFiles.remove(a) }
+            do { try AccountFiles.remove(account) }
             catch { self.error = error.localizedDescription; return }
         }
-        accounts.removeAll { $0.name == a.name }
-        Registry.save(accounts); log("removed \(a.name)")
+        accounts.removeAll { $0.name == account.name }
+        Registry.save(accounts)
+        log("removed \(account.name)")
     }
 
     // MARK: launchers (~/Applications/Claude Multi Account/Claude <name>.app, open claudeaccounts://launch/<name>)

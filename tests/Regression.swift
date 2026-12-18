@@ -43,7 +43,9 @@ struct Regression {
         try remove(personal)
         precondition(exists(original) && !exists(personalLauncher))
 
-        try mkdir(profile.appPath)
+        try mkdir(profile.appPath + "/Contents")
+        let appInfo: [String: Any] = ["CFBundleIdentifier": Paths.claudeBundleID]
+        try (appInfo as NSDictionary).write(to: URL(fileURLWithPath: profile.appPath + "/Contents/Info.plist"))
         try mkdir(apps + "/work/sibling")
         let workLauncher = launchers + "/Claude work.app"
         try makeManagedLauncher(workLauncher, "work")

@@ -9,6 +9,7 @@ enum ProfileBackupError: LocalizedError {
     case invalidBackup
     case invalidArchiveLayout
     case symbolicLinkInArchive
+    case keyUnavailable
     case keychain(OSStatus)
     case operationFailed(String)
 
@@ -16,23 +17,25 @@ enum ProfileBackupError: LocalizedError {
         switch self {
         case .invalidTarget: return "The profile directory is outside the supported Claude data location."
         case .profileMissing: return "The profile data directory does not exist."
-        case .archiveTooLarge: return "The backup archive is larger than the supported size limit."
+        case .archiveTooLarge: return "The profile exceeds the safe backup size limit for this version."
         case .invalidBackup: return "This file is not a valid backup created by Claude Multi Account, or it has been modified."
-        case .invalidArchiveLayout: return "The decrypted archive does not contain exactly one profile directory."
+        case .invalidArchiveLayout: return "The decrypted archive does not contain exactly the expected profile directory."
         case .symbolicLinkInArchive: return "The backup contains a symbolic link and was not restored."
+        case .keyUnavailable: return "The backup encryption key is missing from this Mac's Keychain. This backup cannot be restored here."
         case .keychain(let status): return "The macOS Keychain operation failed (\(status))."
         case .operationFailed(let message): return message
         }
     }
 }
 
-/// Profile backups use AES-GCM. The 256-bit key is stored in the current user's Keychain,
-/// is not embedded in the app, and is never written beside the backup file.
+/// Local AES-GCM backups. Keys are device-only and intentionally not exported with the archive.
 enum ProfileBackup {
     private static let magic = Data("CLDMABK1".utf8)
     private static let keychainService = "app.claude.multimanager.profile-backup.v1"
     private static let keychainAccount = "local-aes-256-key"
-    private static let maxArchiveBytes = 10 * 1024 * 1024 * 1024
+    // CryptoKit AES.GCM is one-shot here; cap sizes rather than risking an unbounded RAM spike.
+    private static let maxArchiveBytes = 1 * 1024 * 1024 * 1024
+    private static let maxExpandedProfileBytes: Int64 = 4 * 1024 * 1024 * 1024
 
     static func dataDirectory(for account: Account) -> String {
         account.dataDir ?? (Paths.appSupport + "/Claude")
@@ -50,13 +53,38 @@ enum ProfileBackup {
                (try? fm.destinationOfSymbolicLink(atPath: target.path)) == nil
     }
 
+    private static func ensureProfileStopped(_ account: Account) throws {
+        let directory = dataDirectory(for: account)
+        let processes = try ProcessInspector.claudeProcesses()
+        guard !processes.contains(where: { ProcessInspector.mayBeUsingProfile($0, dataDirectory: directory) }) else {
+            throw ProfileBackupError.operationFailed("Quit Claude for this profile before backing it up or restoring it.")
+        }
+    }
+
+    private static func sizeOfRegularFiles(in root: URL) throws -> Int64 {
+        guard let enumerator = FileManager.default.enumerator(
+            at: root, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey, .isSymbolicLinkKey], options: []
+        ) else { throw ProfileBackupError.invalidArchiveLayout }
+        var total: Int64 = 0
+        for case let url as URL in enumerator {
+            let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .isSymbolicLinkKey])
+            if values.isSymbolicLink == true { throw ProfileBackupError.symbolicLinkInArchive }
+            if values.isRegularFile == true {
+                let size = Int64(values.fileSize ?? 0)
+                let (next, overflow) = total.addingReportingOverflow(size)
+                guard !overflow, next <= maxExpandedProfileBytes else { throw ProfileBackupError.archiveTooLarge }
+                total = next
+            }
+        }
+        return total
+    }
+
     static func encrypt(_ plaintext: Data, keyData: Data, accountName: String) throws -> Data {
         guard keyData.count == 32, Registry.validName(accountName) else {
             throw ProfileBackupError.invalidBackup
         }
-        let context = Data(accountName.utf8)
         let sealed = try AES.GCM.seal(plaintext, using: SymmetricKey(data: keyData),
-                                      authenticating: context)
+                                      authenticating: Data(accountName.utf8))
         guard let combined = sealed.combined else { throw ProfileBackupError.invalidBackup }
         var output = magic
         output.append(combined)
@@ -81,10 +109,13 @@ enum ProfileBackup {
         guard isSafeProfileDirectory(profileDirectory, for: account) else {
             throw ProfileBackupError.invalidTarget
         }
+        try ensureProfileStopped(account)
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: profileDirectory, isDirectory: &isDirectory),
               isDirectory.boolValue else { throw ProfileBackupError.profileMissing }
-        try rejectSymbolicLinks(in: URL(fileURLWithPath: profileDirectory, isDirectory: true))
+        let profileURL = URL(fileURLWithPath: profileDirectory, isDirectory: true)
+        try rejectSymbolicLinks(in: profileURL)
+        _ = try sizeOfRegularFiles(in: profileURL)
 
         let scratch = FileManager.default.temporaryDirectory
             .appendingPathComponent("claude-multi-account-backup-\(UUID().uuidString)", isDirectory: true)
@@ -95,31 +126,42 @@ enum ProfileBackup {
         let archive = scratch.appendingPathComponent("profile.zip")
         try runDitto(["-c", "-k", "--sequesterRsrc", "--keepParent", profileDirectory, archive.path])
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: archive.path)
-        let archiveData = try Data(contentsOf: archive)
+        try ensureProfileStopped(account)
+        guard (try? FileManager.default.destinationOfSymbolicLink(atPath: destination.path)) == nil else {
+            throw ProfileBackupError.invalidTarget
+        }
+        let archiveData = try Data(contentsOf: archive, options: [.mappedIfSafe])
         guard archiveData.count <= maxArchiveBytes else { throw ProfileBackupError.archiveTooLarge }
         let encrypted = try encrypt(archiveData, keyData: loadOrCreateKey(), accountName: account.name)
         try encrypted.write(to: destination, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
     }
 
-    /// Restores into a stopped profile. The previous directory is moved to a uniquely named rollback
-    /// directory and intentionally kept; it is never deleted as part of successful restore.
+    /// The current folder is moved to a rollback path and is never deleted during restore.
     static func restoreBackup(from source: URL, profileDirectory: String, account: Account) throws {
-        guard isSafeProfileDirectory(profileDirectory, for: account) else {
+        guard isSafeProfileDirectory(profileDirectory, for: account),
+              (try? FileManager.default.destinationOfSymbolicLink(atPath: source.path)) == nil else {
             throw ProfileBackupError.invalidTarget
         }
+        try ensureProfileStopped(account)
         let attributes = try FileManager.default.attributesOfItem(atPath: source.path)
+        guard (attributes[.type] as? FileAttributeType) == .typeRegular else {
+            throw ProfileBackupError.invalidBackup
+        }
         let sourceSize = (attributes[.size] as? NSNumber)?.intValue ?? 0
         guard sourceSize > 0, sourceSize <= maxArchiveBytes + 128 else {
             throw ProfileBackupError.archiveTooLarge
         }
-        let backup = try Data(contentsOf: source)
-        let plaintext = try decrypt(backup, keyData: loadOrCreateKey(), accountName: account.name)
+        let backupData = try Data(contentsOf: source, options: [.mappedIfSafe])
+        let plaintext = try decrypt(backupData, keyData: loadExistingKey(), accountName: account.name)
         guard plaintext.count <= maxArchiveBytes else { throw ProfileBackupError.archiveTooLarge }
 
-        let scratch = FileManager.default.temporaryDirectory
-            .appendingPathComponent("claude-multi-account-restore-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true,
+        // Keep extraction on the profile's volume so the final directory swap is a same-volume rename.
+        let parent = (profileDirectory as NSString).deletingLastPathComponent
+        try FileManager.default.createDirectory(atPath: parent, withIntermediateDirectories: true)
+        let scratch = URL(fileURLWithPath: parent, isDirectory: true)
+            .appendingPathComponent(".claude-restore-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false,
                                                  attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: scratch) }
 
@@ -127,22 +169,24 @@ enum ProfileBackup {
         let extraction = scratch.appendingPathComponent("extracted", isDirectory: true)
         try plaintext.write(to: archive, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: archive.path)
-        try FileManager.default.createDirectory(at: extraction, withIntermediateDirectories: true,
+        try FileManager.default.createDirectory(at: extraction, withIntermediateDirectories: false,
                                                  attributes: [.posixPermissions: 0o700])
         try runDitto(["-x", "-k", archive.path, extraction.path])
 
         let children = try FileManager.default.contentsOfDirectory(at: extraction,
                                                                    includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
                                                                    options: [.skipsHiddenFiles])
-        guard children.count == 1,
+        let expectedTopLevel = account.dataDir == nil ? "Claude" : "Claude-" + account.name
+        guard children.count == 1, children[0].lastPathComponent == expectedTopLevel,
               try children[0].resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
             throw ProfileBackupError.invalidArchiveLayout
         }
         try rejectSymbolicLinks(in: children[0])
+        _ = try sizeOfRegularFiles(in: children[0])
 
+        // Recheck after decompression and immediately before moving the live profile.
+        try ensureProfileStopped(account)
         let fm = FileManager.default
-        let parent = (profileDirectory as NSString).deletingLastPathComponent
-        try fm.createDirectory(atPath: parent, withIntermediateDirectories: true)
         let currentExists = fm.fileExists(atPath: profileDirectory)
         let rollback = profileDirectory + ".pre-restore-" + UUID().uuidString
         if currentExists {
@@ -210,6 +254,23 @@ enum ProfileBackup {
         let addStatus = SecItemAdd(add as CFDictionary, nil)
         if addStatus == errSecDuplicateItem { return try loadOrCreateKey() }
         guard addStatus == errSecSuccess else { throw ProfileBackupError.keychain(addStatus) }
+        return key
+    }
+
+    private static func loadExistingKey() throws -> Data {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: keychainAccount,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess, let key = result as? Data, key.count == 32 else {
+            if status == errSecItemNotFound { throw ProfileBackupError.keyUnavailable }
+            throw ProfileBackupError.keychain(status)
+        }
         return key
     }
 }
