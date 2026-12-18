@@ -167,13 +167,34 @@ final class Manager: ObservableObject {
     /// Makes sure the account has a copy; refreshes it when behind (never downgrades, never while running).
     func ensureCopy(_ a: Account) throws {
         try validateAppPath(a)
-        guard a.dataDir != nil else { return }
+        guard let dataDirectory = a.dataDir else { return }
+
+        // Re-read process state before cloning/replacing an app bundle. The UI's last
+        // displayed running map is not fresh enough to authorize filesystem changes.
+        let snapshot = try processes()
+        refresh(using: snapshot)
+        guard !processInspectionUnavailable else {
+            throw AppError(message: processInspectionWarning ?? "Claude process state is unavailable. Quit Claude and retry.")
+        }
+        if let conflicting = snapshot.first(where: {
+            ProcessInspector.mayBeUsingProfile($0, dataDirectory: dataDirectory)
+        }), pid(of: a, in: snapshot) == nil {
+            throw AppError(message: "\(a.name) is already using its profile through another Claude process (PID \(conflicting.pid)). Quit that process before preparing this app copy.")
+        }
+        if pid(of: a, in: snapshot) != nil {
+            log("refresh skipped: \(a.name) running")
+            return
+        }
+
         guard let src = Paths.sourceApp else { throw AppError(message: "Claude.app was not found in Applications.") }
-        guard FileManager.default.fileExists(atPath: a.appPath) else { log("clone for \(a.name)"); return try clone(a) }
-        guard let cv = bundleVersion(a.appPath), let sv = bundleVersion(src),
-              sv.compare(cv, options: .numeric) == .orderedDescending else { return }
-        if running[a.name] != nil { log("refresh skipped: \(a.name) running"); return }
-        log("refresh \(a.name): \(cv) -> \(sv)")
+        guard FileManager.default.fileExists(atPath: a.appPath) else {
+            log("clone for \(a.name)")
+            return try clone(a)
+        }
+        guard let currentVersion = bundleVersion(a.appPath),
+              let sourceVersion = bundleVersion(src),
+              sourceVersion.compare(currentVersion, options: .numeric) == .orderedDescending else { return }
+        log("refresh \(a.name): \(currentVersion) -> \(sourceVersion)")
         try clone(a)
     }
 
@@ -199,6 +220,24 @@ final class Manager: ObservableObject {
         }
 
         try ensureCopy(a)
+
+        // The profile may have started while the app copy was being prepared.
+        let finalSnapshot = try processes()
+        refresh(using: finalSnapshot)
+        guard !processInspectionUnavailable else {
+            throw AppError(message: processInspectionWarning ?? "Claude process state is unavailable. Quit Claude and retry.")
+        }
+        if let conflicting = finalSnapshot.first(where: {
+            ProcessInspector.mayBeUsingProfile($0, dataDirectory: targetDirectory)
+        }) {
+            if pid(of: a, in: finalSnapshot) != nil {
+                let show = run("/usr/bin/open", ["-a", a.appPath])
+                guard show.status == 0 else { throw AppError(message: "macOS could not show \(a.name).") }
+                return
+            }
+            throw AppError(message: "\(a.name) started through another Claude launcher while this profile was being prepared (PID \(conflicting.pid)). Quit that process and retry.")
+        }
+
         log("start \(a.name)")
         let result: (status: Int32, out: String)
         if let dd = a.dataDir {
@@ -330,7 +369,7 @@ final class Manager: ObservableObject {
     func exportBackupRecoveryKey() {
         let warning = NSAlert()
         warning.messageText = "Export the profile backup recovery key?"
-        warning.informativeText = "Anyone with this key and a Claude profile backup can decrypt the profile, including local session data. Store the key in a private location separate from the backup."
+        warning.informativeText = "Create at least one encrypted profile backup on this Mac first. This exports the exact key already used by that backup. Anyone with this key and a Claude profile backup can decrypt the profile, including local session data. Store the key in a private location separate from the backup."
         warning.addButton(withTitle: "Export recovery key")
         warning.addButton(withTitle: "Cancel")
         guard warning.runModal() == .alertFirstButtonReturn else { return }
@@ -570,7 +609,8 @@ final class Manager: ObservableObject {
                 return
             }
             let previousHandler = currentHandler()
-            if previousHandler != selfID && !previousHandler.isEmpty {
+            if UserDefaults.standard.string(forKey: "previousClaudeURLHandler") == nil,
+               previousHandler != selfID, !previousHandler.isEmpty {
                 UserDefaults.standard.set(previousHandler, forKey: "previousClaudeURLHandler")
             }
             let plist: [String: Any] = [

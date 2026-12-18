@@ -106,7 +106,7 @@ enum ProfileBackup {
         guard (try? FileManager.default.destinationOfSymbolicLink(atPath: destination.path)) == nil else {
             throw ProfileBackupError.invalidTarget
         }
-        let document = try makeRecoveryKeyDocument(keyData: loadOrCreateKey())
+        let document = try makeRecoveryKeyDocument(keyData: loadExistingKey())
         try document.write(to: destination, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
     }

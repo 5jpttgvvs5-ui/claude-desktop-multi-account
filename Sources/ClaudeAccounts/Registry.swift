@@ -66,8 +66,14 @@ enum Registry {
             guard seen.insert(fields[0].lowercased()).inserted else { return nil }
 
             if fields[1] == "-" {
-                guard let installed = Paths.sourceApp, fields[2] == installed else { return nil }
-                return Account(name: fields[0], dataDir: nil, appPath: installed)
+                let storedDefault = URL(fileURLWithPath: fields[2]).standardizedFileURL.path
+                let allowedDefaults = Set([
+                    "/Applications/Claude.app",
+                    Paths.home + "/Applications/Claude.app"
+                ])
+                guard allowedDefaults.contains(storedDefault) else { return nil }
+                return Account(name: fields[0], dataDir: nil,
+                               appPath: Paths.sourceApp ?? storedDefault)
             }
 
             let expectedData = Paths.appSupport + "/Claude-" + fields[0]
