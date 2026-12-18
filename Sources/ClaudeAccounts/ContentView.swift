@@ -81,6 +81,7 @@ struct ContentView: View {
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .disabled(m.startupRecoveryInProgress)
         .onAppear { m.refresh(); m.healAgentPath() }
         .onReceive(tick) { _ in m.refresh() }
         .onChange(of: m.running.count) { n in if n > 0 { cheer() } }
