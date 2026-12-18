@@ -33,14 +33,15 @@ This document separates source-level checks from tests that must run on a real m
 
 ## Verified on GitHub Actions
 
-- [x] Latest hardening head `e6567b5f5295cf8387570be2b68366d75c1e9e0a` passed the macOS regression test.
+- [x] Hardening head `91c836b842b40a1a4cbeb111aaa848f44ab6f5b2` passed regression tests.
 - [x] The same head built the universal macOS app for arm64 and x86_64.
 - [x] The same head passed app signature verification.
-- [x] CI run [50356422587](https://github.com/5jpttgvvs5-ui/claude-desktop-multi-account/actions/runs/50356422587) completed successfully on 2026-12-18.
+- [x] CI run [50360427487](https://github.com/5jpttgvvs5-ui/claude-desktop-multi-account/actions/runs/50360427487) completed successfully on 2026-12-18.
+- [x] ChatGPT design-only head `f65eb814d8f984e82443265b18bade9797e5724d` passed the repository CI in [run 50359740568](https://github.com/5jpttgvvs5-ui/claude-desktop-multi-account/actions/runs/50359740568).
 
 ## Not yet verified
 
-These checks still require the target Mac with Claude Desktop installed. CI success does not substitute for them.
+These checks still require the target Mac with the installed Claude Desktop release. CI success does not substitute for them.
 
 - [ ] App launches on macOS 13+ with Claude Desktop installed.
 - [ ] Two Claude windows run simultaneously with distinct data directories.
@@ -50,9 +51,18 @@ These checks still require the target Mac with Claude Desktop installed. CI succ
 - [ ] Restart, Claude auto-update, and manager restart preserve correct profile routing.
 - [ ] Disabling routing restores the previous URL handler on the target Mac.
 - [ ] Encrypted backup, restore, and cross-Mac recovery-key migration pass on real macOS installations.
+- [ ] Long clone/backup/restore operations keep the UI responsive and show accurate busy status.
 
 **No live OAuth sign-in test has been performed by this repository authoring session.** Do not treat the app as production-ready until the manual checks above pass on the Claude Desktop version you use.
 
+## Residual crash-recovery risk
+
+- App-copy cloning and launcher replacement use staging and rollback paths for ordinary reported failures, but there is no durable operation journal or startup recovery for a force quit, power loss, or system crash between filesystem moves. A hidden staging or rollback directory may remain, and a target app/launcher path may temporarily be absent.
+- Backup creation writes a plaintext ZIP archive into a private temporary directory before encryption. The directory/file permissions are restrictive and normal completion removes the scratch directory, but abrupt termination can leave that plaintext archive behind.
+- Restore temporarily writes decrypted archive data and extracted profile data to a private scratch directory. Normal completion removes it, but abrupt termination can leave sensitive unencrypted material behind. A crash after moving the current profile to its rollback path but before installing the restored profile can also leave the live profile path absent.
+- The current restore flow checks the expanded size after extraction, so a maliciously oversized compressed archive could consume disk space before rejection. Only restore backups created by this app and keep them private.
+- These are known limitations, not passing acceptance tests. Automatic journal-based recovery, secure orphan-scratch cleanup, and bounded extraction should be implemented before describing crash recovery as production-ready.
+
 ## ChatGPT provider status
 
-ChatGPT desktop profile isolation is not implemented in this release. It requires a separate provider adapter and separate authentication/data directories; Claude's callback routing and `--user-data-dir` handling are not evidence that ChatGPT will isolate correctly. See the planned provider design before attempting multi-profile use.
+Native ChatGPT desktop profile isolation is not implemented. Draft design-only PR [#2](https://github.com/5jpttgvvs5-ui/claude-desktop-multi-account/pull/2) describes separate Electron user-data and Codex homes, but no native multi-instance or OAuth routing claim is made. Claude callback handling and `--user-data-dir` are not evidence that ChatGPT will isolate correctly.
