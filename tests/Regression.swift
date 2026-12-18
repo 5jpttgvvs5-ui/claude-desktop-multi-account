@@ -88,7 +88,8 @@ struct Regression {
 
         let processLines = try ProcessInspector.parseProcessList(" 123 /Applications/Claude.app/Contents/MacOS/Claude\n 456 Claude Helper\n")
         precondition(processLines.count == 2 && processLines[0].pid == 123)
-        precondition(ProcessInspector.parseProcessList(" ").isEmpty)
+        let emptyProcessLines = try ProcessInspector.parseProcessList(" ")
+        precondition(emptyProcessLines.isEmpty)
 
         let syntheticMain = ClaudeProcess(pid: 123, executablePath: "/Applications/Claude.app/Contents/MacOS/Claude",
                                           arguments: ["Claude", "--user-data-dir=/Users/test/profile"])
@@ -164,7 +165,8 @@ struct Regression {
 
         let testKey = Data(repeating: 0x5a, count: 32)
         let recoveryDocument = try ProfileBackup.makeRecoveryKeyDocument(keyData: testKey)
-        precondition(ProfileBackup.parseRecoveryKeyDocument(recoveryDocument) == testKey)
+        let decodedRecoveryKey = try ProfileBackup.parseRecoveryKeyDocument(recoveryDocument)
+        precondition(decodedRecoveryKey == testKey)
         do {
             _ = try ProfileBackup.parseRecoveryKeyDocument(Data("not a recovery key".utf8))
             preconditionFailure("An invalid recovery-key document was accepted.")
