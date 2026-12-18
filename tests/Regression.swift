@@ -232,10 +232,12 @@ struct Regression {
         let orphanBackupScratch = scratchTemp + "/claude-multi-account-backup-" + UUID().uuidString
         let activeBackupScratch = scratchTemp + "/claude-multi-account-backup-" + UUID().uuidString
         let orphanRestoreScratch = scratchProfiles + "/.claude-restore-" + UUID().uuidString
-        try mkdir(orphanBackupScratch); try mkdir(activeBackupScratch); try mkdir(orphanRestoreScratch)
+        let unmarkedScratch = scratchTemp + "/claude-multi-account-backup-" + UUID().uuidString
+        try mkdir(orphanBackupScratch); try mkdir(activeBackupScratch); try mkdir(orphanRestoreScratch); try mkdir(unmarkedScratch)
         try "2147483647".write(toFile: orphanBackupScratch + "/.cma-owner", atomically: true, encoding: .utf8)
+        try "2147483647".write(toFile: orphanRestoreScratch + "/.cma-owner", atomically: true, encoding: .utf8)
         try String(getpid()).write(toFile: activeBackupScratch + "/.cma-owner", atomically: true, encoding: .utf8)
-        // A directory without an owner marker is a crash window between mkdir and marker creation.
+        // Unmarked directories are preserved because another manager instance may still be creating one.
         let cleanedScratch = ProfileBackup.cleanupOrphanedScratchDirectories(
             temporaryDirectory: URL(fileURLWithPath: scratchTemp),
             profileParent: scratchProfiles,
@@ -244,7 +246,7 @@ struct Regression {
         precondition(cleanedScratch.contains(URL(fileURLWithPath: orphanBackupScratch).lastPathComponent))
         precondition(cleanedScratch.contains(URL(fileURLWithPath: orphanRestoreScratch).lastPathComponent))
         precondition(!exists(orphanBackupScratch) && !exists(orphanRestoreScratch))
-        precondition(exists(activeBackupScratch))
+        precondition(exists(activeBackupScratch) && exists(unmarkedScratch))
 
         let testKey = Data(repeating: 0x5a, count: 32)
         let recoveryDocument = try ProfileBackup.makeRecoveryKeyDocument(keyData: testKey)
