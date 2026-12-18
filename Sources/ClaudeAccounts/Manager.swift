@@ -36,12 +36,43 @@ final class Manager: ObservableObject {
     @Published private(set) var processInspectionUnavailable = false
     @Published private(set) var processInspectionWarning: String?
     @Published private(set) var profileOperations: [String: String] = [:]
+    @Published private(set) var startupRecoveryInProgress = false
+    @Published private(set) var startupRecoveryWarning: String?
+    private var didRunStartupRecovery = false
 
     var pendingCallbacks: [PendingCallback] { callbackQueue.items }
     var pendingLink: URL? { callbackQueue.items.first?.url }
     var selfID: String { Bundle.main.bundleIdentifier ?? "app.claude.multimanager" }
     var routingOn: Bool { handler == selfID }
     var sourceVersion: String? { Paths.sourceApp.flatMap(bundleVersion) }
+
+    /// Reconcile interrupted file swaps and delete only orphaned, app-owned scratch directories.
+    func recoverInterruptedOperations() {
+        guard !didRunStartupRecovery else { return }
+        didRunStartupRecovery = true
+        startupRecoveryInProgress = true
+        Task { @MainActor in
+            let messages = await Task.detached(priority: .utility) {
+                let accounts = Registry.load()
+                var recoveryMessages: [String] = []
+                do {
+                    let snapshot = try ProcessInspector.claudeProcesses()
+                    recoveryMessages += AccountFiles.recoverInterruptedChanges(for: accounts, processes: snapshot)
+                    recoveryMessages += ProfileBackup.recoverInterruptedRestores(accounts: accounts, processes: snapshot)
+                } catch {
+                    recoveryMessages.append("App and profile recovery skipped because Claude process state could not be verified.")
+                }
+                let removedScratch = ProfileBackup.cleanupOrphanedScratchDirectories()
+                if !removedScratch.isEmpty {
+                    recoveryMessages.append("Removed \(removedScratch.count) abandoned temporary backup/restore folder(s).")
+                }
+                return recoveryMessages
+            }.value
+            self.startupRecoveryWarning = messages.isEmpty ? nil : messages.joined(separator: " ")
+            self.startupRecoveryInProgress = false
+            self.refresh()
+        }
+    }
 
     // MARK: process state
 
@@ -216,6 +247,9 @@ final class Manager: ObservableObject {
     // MARK: starting accounts
 
     func start(_ a: Account, allowReservedOperation: Bool = false) async throws {
+        guard !startupRecoveryInProgress else {
+            throw AppError(message: "The app is checking for interrupted file operations. Try again when startup recovery finishes.")
+        }
         guard allowReservedOperation || profileOperations[a.name] == nil else {
             throw AppError(message: "\(a.name) already has an operation in progress. Wait for it to finish before starting this profile.")
         }
@@ -433,6 +467,7 @@ final class Manager: ObservableObject {
     }
 
     func backupProfile(_ account: Account) {
+        guard !startupRecoveryInProgress else { error = "Startup recovery is still running. Try again in a moment."; return }
         guard profileOperations.isEmpty else {
             error = "Another profile operation is already running. Wait for it to finish first."
             return
@@ -468,6 +503,7 @@ final class Manager: ObservableObject {
         }
     }
     func restoreProfile(_ account: Account) {
+        guard !startupRecoveryInProgress else { error = "Startup recovery is still running. Try again in a moment."; return }
         guard profileOperations.isEmpty else {
             error = "Another profile operation is already running. Wait for it to finish first."
             return
@@ -542,6 +578,7 @@ final class Manager: ObservableObject {
 
     /// Registers an existing data folder as an account (its own copy of Claude.app, the sign-in stays where it is).
     func addImported(name: String, dir: String) {
+        guard !startupRecoveryInProgress else { error = "Startup recovery is still running. Try again in a moment."; return }
         let expected = URL(fileURLWithPath: Paths.importScanDir, isDirectory: true)
             .appendingPathComponent("Claude-" + name).standardizedFileURL.path
         let candidate = URL(fileURLWithPath: dir, isDirectory: true).standardizedFileURL.path
@@ -565,6 +602,7 @@ final class Manager: ObservableObject {
     }
     /// First account of a fresh setup: the user's existing Claude login (default data folder, original app).
     func addExistingLogin(named name: String) {
+        guard !startupRecoveryInProgress else { error = "Startup recovery is still running. Try again in a moment."; return }
         guard let src = Paths.sourceApp else { error = "Claude.app was not found in /Applications."; return }
         guard Registry.validName(name), !accounts.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else { error = "Pick a different name (letters, digits, - and _)."; return }
         accounts.append(Account(name: name, dataDir: nil, appPath: src))
@@ -572,6 +610,7 @@ final class Manager: ObservableObject {
     }
 
     func add(named name: String) {
+        guard !startupRecoveryInProgress else { error = "Startup recovery is still running. Try again in a moment."; return }
         guard Registry.validName(name) else { error = "Names may use letters, digits, - and _ (max 31)."; return }
         guard !accounts.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else { error = "'\(name)' already exists."; return }
         guard profileOperations[name] == nil else { return }
@@ -587,6 +626,7 @@ final class Manager: ObservableObject {
     }
     /// Removes the account entry, its copy of Claude.app and its launcher. The data folder (the sign-in) is kept.
     func remove(_ account: Account) {
+        guard !startupRecoveryInProgress else { error = "Startup recovery is still running. Try again in a moment."; return }
         guard profileOperations[account.name] == nil else {
             error = "Wait for the current operation on \(account.name) to finish before removing it."
             return
