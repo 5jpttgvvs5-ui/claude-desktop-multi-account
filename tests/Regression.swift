@@ -202,6 +202,90 @@ struct Regression {
             _ = try ProfileBackup.parseRecoveryKeyDocument(Data("not a recovery key".utf8))
             preconditionFailure("An invalid recovery-key document was accepted.")
         } catch { }
+        // ZIP preflight must reject path traversal, symlinks, and expansion bombs before ditto extracts anything.
+        func appendLE16(_ value: UInt16, to data: inout Data) {
+            data.append(UInt8(value & 0xff))
+            data.append(UInt8((value >> 8) & 0xff))
+        }
+        func appendLE32(_ value: UInt32, to data: inout Data) {
+            appendLE16(UInt16(value & 0xffff), to: &data)
+            appendLE16(UInt16((value >> 16) & 0xffff), to: &data)
+        }
+        func syntheticZip(name: String, expandedSize: UInt32 = 0, compressedSize: UInt32 = 0,
+                          method: UInt16 = 0, unixMode: UInt16 = 0x41ed) -> Data {
+            let filename = Data(name.utf8)
+            let flags: UInt16 = 0x0800
+            var local = Data()
+            appendLE32(0x04034b50, to: &local)
+            appendLE16(20, to: &local)
+            appendLE16(flags, to: &local)
+            appendLE16(method, to: &local)
+            appendLE16(0, to: &local); appendLE16(0, to: &local)
+            appendLE32(0, to: &local)
+            appendLE32(compressedSize, to: &local)
+            appendLE32(expandedSize, to: &local)
+            appendLE16(UInt16(filename.count), to: &local)
+            appendLE16(0, to: &local)
+            local.append(filename)
+            if compressedSize > 0 { local.append(Data(repeating: 0, count: Int(compressedSize))) }
+
+            var central = Data()
+            appendLE32(0x02014b50, to: &central)
+            appendLE16((3 << 8) | 20, to: &central)
+            appendLE16(20, to: &central)
+            appendLE16(flags, to: &central)
+            appendLE16(method, to: &central)
+            appendLE16(0, to: &central); appendLE16(0, to: &central)
+            appendLE32(0, to: &central)
+            appendLE32(compressedSize, to: &central)
+            appendLE32(expandedSize, to: &central)
+            appendLE16(UInt16(filename.count), to: &central)
+            appendLE16(0, to: &central); appendLE16(0, to: &central)
+            appendLE16(0, to: &central)
+            appendLE16(0, to: &central)
+            appendLE32(UInt32(unixMode) << 16, to: &central)
+            appendLE32(0, to: &central)
+            central.append(filename)
+
+            var archive = local
+            let centralOffset = UInt32(archive.count)
+            archive.append(central)
+            var end = Data()
+            appendLE32(0x06054b50, to: &end)
+            appendLE16(0, to: &end); appendLE16(0, to: &end)
+            appendLE16(1, to: &end); appendLE16(1, to: &end)
+            appendLE32(UInt32(central.count), to: &end)
+            appendLE32(centralOffset, to: &end)
+            appendLE16(0, to: &end)
+            archive.append(end)
+            return archive
+        }
+        let validZip = syntheticZip(name: "Claude-work/", unixMode: 0x41ed)
+        precondition(try ProfileBackup.validateZipArchive(validZip, expectedRoot: "Claude-work") == 0)
+        do {
+            _ = try ProfileBackup.validateZipArchive(
+                syntheticZip(name: "Claude-work/../escape.txt", unixMode: 0x81a4), expectedRoot: "Claude-work"
+            )
+            preconditionFailure("ZIP path traversal was accepted.")
+        } catch { }
+        do {
+            _ = try ProfileBackup.validateZipArchive(
+                syntheticZip(name: "Claude-work/link", unixMode: 0xa1ff), expectedRoot: "Claude-work"
+            )
+            preconditionFailure("ZIP symbolic link entry was accepted.")
+        } catch { }
+        do {
+            _ = try ProfileBackup.validateZipArchive(
+                syntheticZip(name: "Claude-work/huge.bin", expandedSize: 2_147_483_649, compressedSize: 1, method: 8, unixMode: 0x81a4),
+                expectedRoot: "Claude-work"
+            )
+            preconditionFailure("ZIP expansion bomb was accepted.")
+        } catch { }
+        do {
+            _ = try ProfileBackup.validateZipArchive(Data(validZip.dropLast(5)), expectedRoot: "Claude-work")
+            preconditionFailure("Truncated ZIP archive was accepted.")
+        } catch { }
+
         let sample = Data("synthetic profile payload".utf8)
         let sealed = try ProfileBackup.encrypt(sample, keyData: testKey, accountName: "work")
         precondition(sealed != sample && !sealed.isEmpty)
