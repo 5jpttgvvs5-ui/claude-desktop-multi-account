@@ -195,12 +195,13 @@ struct Regression {
         let appStaging = recoveryAppParent + "/.Claude-" + UUID().uuidString + ".new"
         try mkdir(appRollback + "/Contents")
         try (appInfo as NSDictionary).write(to: URL(fileURLWithPath: appRollback + "/Contents/Info.plist"))
-        try mkdir(appStaging)
-        // The old work app was removed above; recovery must restore the valid rollback, then remove the orphan stage.
+        try mkdir(appStaging + "/Contents")
+        try (appInfo as NSDictionary).write(to: URL(fileURLWithPath: appStaging + "/Contents/Info.plist"))
+        // The old work app was removed above; recovery must restore the valid rollback, then remove the verified stage.
         let recoveryLauncher = launchers + "/.Claude-work-" + UUID().uuidString + ".previous.app"
         let launcherStaging = launchers + "/.Claude-work-" + UUID().uuidString + ".new.app"
         try makeManagedLauncher(recoveryLauncher, "work")
-        try mkdir(launcherStaging)
+        try makeManagedLauncher(launcherStaging, "work")
         let recoveredChanges = AccountFiles.recoverInterruptedChanges(
             for: [profile], root: root, launchers: launchers, processes: []
         )
