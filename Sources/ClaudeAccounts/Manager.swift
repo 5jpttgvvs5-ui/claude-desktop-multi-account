@@ -35,6 +35,7 @@ final class Manager: ObservableObject {
     @Published private(set) var callbackAwaitingConfirmationFor: String?
     @Published private(set) var processInspectionUnavailable = false
     @Published private(set) var processInspectionWarning: String?
+    @Published private(set) var profileOperations: [String: String] = [:]
 
     var pendingCallbacks: [PendingCallback] { callbackQueue.items }
     var pendingLink: URL? { callbackQueue.items.first?.url }
@@ -73,6 +74,7 @@ final class Manager: ObservableObject {
             }) {
                 processInspectionUnavailable = true
                 processInspectionWarning = "Claude for \(account.name) is running without its expected profile argument. Quit that Claude window before continuing; a Claude update may have dropped --user-data-dir."
+                running = [:]
                 return
             }
         }
@@ -90,6 +92,7 @@ final class Manager: ObservableObject {
         catch {
             processInspectionUnavailable = true
             processInspectionWarning = error.localizedDescription
+            running = [:]
         }
         let current = currentHandler()
         if current != handler { handler = current }
@@ -101,7 +104,7 @@ final class Manager: ObservableObject {
         (NSDictionary(contentsOfFile: app + "/Contents/Info.plist")?["CFBundleVersion"] as? String)
     }
 
-    private func clone(_ a: Account) throws {
+    private func clone(_ a: Account) async throws {
         guard let src = Paths.sourceApp,
               (try? FileManager.default.destinationOfSymbolicLink(atPath: src)) == nil,
               bundleIdentifier(src) == Paths.claudeBundleID else {
@@ -115,7 +118,10 @@ final class Manager: ObservableObject {
         let rollback = parent + "/.Claude-" + suffix + ".previous"
         var movedCurrent = false
         var installedNew = false
-        guard run("/bin/cp", ["-Rc", src, temporary]).status == 0 else {
+        let copyResult = await Task.detached(priority: .userInitiated) {
+            run("/bin/cp", ["-Rc", src, temporary])
+        }.value
+        guard copyResult.status == 0 else {
             try? fm.removeItem(atPath: temporary)
             throw AppError(message: "Could not clone Claude.app.")
         }
@@ -174,7 +180,7 @@ final class Manager: ObservableObject {
     }
 
     /// Makes sure the account has a copy; refreshes it when behind (never downgrades, never while running).
-    func ensureCopy(_ a: Account) throws {
+    func ensureCopy(_ a: Account) async throws {
         try validateAppPath(a)
         guard let dataDirectory = a.dataDir else { return }
 
@@ -198,18 +204,21 @@ final class Manager: ObservableObject {
         guard let src = Paths.sourceApp else { throw AppError(message: "Claude.app was not found in Applications.") }
         guard FileManager.default.fileExists(atPath: a.appPath) else {
             log("clone for \(a.name)")
-            return try clone(a)
+            return try await clone(a)
         }
         guard let currentVersion = bundleVersion(a.appPath),
               let sourceVersion = bundleVersion(src),
               sourceVersion.compare(currentVersion, options: .numeric) == .orderedDescending else { return }
         log("refresh \(a.name): \(currentVersion) -> \(sourceVersion)")
-        try clone(a)
+        try await clone(a)
     }
 
     // MARK: starting accounts
 
-    func start(_ a: Account) throws {
+    func start(_ a: Account, allowReservedOperation: Bool = false) async throws {
+        guard allowReservedOperation || profileOperations[a.name] == nil else {
+            throw AppError(message: "\(a.name) already has an operation in progress. Wait for it to finish before starting this profile.")
+        }
         let snapshot = try processes()
         refresh(using: snapshot)
         guard !processInspectionUnavailable else {
@@ -227,7 +236,7 @@ final class Manager: ObservableObject {
             throw AppError(message: "\(a.name) may already be using its data folder (PID \(conflicting.pid)), or its launch arguments cannot be verified. Quit that Claude process before starting this profile.")
         }
 
-        try ensureCopy(a)
+        try await ensureCopy(a)
 
         // The profile may have started while the app copy was being prepared.
         let finalSnapshot = try processes()
@@ -264,8 +273,15 @@ final class Manager: ObservableObject {
     }
 
     func startReportingErrors(_ a: Account) {
-        do { try start(a) } catch { self.error = error.localizedDescription }
-        Task { try? await Task.sleep(nanoseconds: 1_500_000_000); refresh() }
+        guard profileOperations[a.name] == nil else { return }
+        profileOperations[a.name] = "Starting…"
+        Task { @MainActor in
+            defer { self.profileOperations.removeValue(forKey: a.name) }
+            do { try await self.start(a, allowReservedOperation: true) }
+            catch { self.error = error.localizedDescription }
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            self.refresh()
+        }
     }
 
     /// Dispatch pending callbacks in FIFO order. URLs remain in memory only.
@@ -315,7 +331,7 @@ final class Manager: ObservableObject {
     func deliver(_ url: URL, to account: Account) async -> Bool {
         do {
             if try pidNow(account) == nil {
-                try start(account)
+                try await start(account)
                 var foundPID: Int?
                 for _ in 0..<60 {
                     foundPID = try pidNow(account)
@@ -417,6 +433,10 @@ final class Manager: ObservableObject {
     }
 
     func backupProfile(_ account: Account) {
+        guard profileOperations.isEmpty else {
+            error = "Another profile operation is already running. Wait for it to finish first."
+            return
+        }
         do {
             guard try !profileIsRunning(account) else {
                 error = "Quit \(account.name) before backing up its profile."
@@ -429,19 +449,29 @@ final class Manager: ObservableObject {
         panel.allowedContentTypes = [UTType(filenameExtension: "cmabackup") ?? .data]
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let destination = panel.url else { return }
-        do {
-            guard try !profileIsRunning(account) else {
-                throw AppError(message: "\(account.name) started while the backup dialog was open. Quit it and retry.")
-            }
-            try ProfileBackup.createBackup(
-                profileDirectory: ProfileBackup.dataDirectory(for: account),
-                account: account,
-                destination: destination
-            )
-        } catch { self.error = error.localizedDescription }
-    }
 
+        let key = account.name
+        let profileDirectory = ProfileBackup.dataDirectory(for: account)
+        profileOperations[key] = "Backing up…"
+        Task { @MainActor in
+            defer { self.profileOperations.removeValue(forKey: key) }
+            do {
+                try await Task.detached(priority: .utility) {
+                    try ProfileBackup.createBackup(
+                        profileDirectory: profileDirectory,
+                        account: account,
+                        destination: destination
+                    )
+                }.value
+            } catch { self.error = error.localizedDescription }
+            self.refresh()
+        }
+    }
     func restoreProfile(_ account: Account) {
+        guard profileOperations.isEmpty else {
+            error = "Another profile operation is already running. Wait for it to finish first."
+            return
+        }
         do {
             guard try !profileIsRunning(account) else {
                 error = "Quit \(account.name) before restoring its profile."
@@ -461,18 +491,24 @@ final class Manager: ObservableObject {
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let source = panel.url else { return }
-        do {
-            guard try !profileIsRunning(account) else {
-                throw AppError(message: "\(account.name) started while the restore dialog was open. Quit it and retry.")
-            }
-            try ProfileBackup.restoreBackup(
-                from: source,
-                profileDirectory: ProfileBackup.dataDirectory(for: account),
-                account: account
-            )
-        } catch { self.error = error.localizedDescription }
-    }
 
+        let key = account.name
+        let profileDirectory = ProfileBackup.dataDirectory(for: account)
+        profileOperations[key] = "Restoring…"
+        Task { @MainActor in
+            defer { self.profileOperations.removeValue(forKey: key) }
+            do {
+                try await Task.detached(priority: .utility) {
+                    try ProfileBackup.restoreBackup(
+                        from: source,
+                        profileDirectory: profileDirectory,
+                        account: account
+                    )
+                }.value
+            } catch { self.error = error.localizedDescription }
+            self.refresh()
+        }
+    }
     // MARK: accounts
 
     private func accountsForNew(_ name: String) -> Account {
@@ -516,12 +552,17 @@ final class Manager: ObservableObject {
             error = "That existing profile folder is not safe to import."
             return
         }
+        guard profileOperations[name] == nil else { return }
         let a = Account(name: name, dataDir: candidate, appPath: Paths.apps + "/" + name + "/Claude.app")
-        do { try ensureCopy(a) } catch { self.error = error.localizedDescription; return }
-        accounts.append(a); Registry.save(accounts); log("imported \(name)")
-        makeLauncher(a)
+        profileOperations[name] = "Importing…"
+        Task { @MainActor in
+            defer { self.profileOperations.removeValue(forKey: name) }
+            do { try await self.ensureCopy(a) }
+            catch { self.error = error.localizedDescription; return }
+            self.accounts.append(a); Registry.save(self.accounts); log("imported \(name)")
+            self.makeLauncher(a)
+        }
     }
-
     /// First account of a fresh setup: the user's existing Claude login (default data folder, original app).
     func addExistingLogin(named name: String) {
         guard let src = Paths.sourceApp else { error = "Claude.app was not found in /Applications."; return }
@@ -533,14 +574,23 @@ final class Manager: ObservableObject {
     func add(named name: String) {
         guard Registry.validName(name) else { error = "Names may use letters, digits, - and _ (max 31)."; return }
         guard !accounts.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else { error = "'\(name)' already exists."; return }
+        guard profileOperations[name] == nil else { return }
         let a = accountsForNew(name)
-        do { try ensureCopy(a) } catch { self.error = error.localizedDescription; return }
-        accounts.append(a); Registry.save(accounts); log("added \(name)")
-        makeLauncher(a)
+        profileOperations[name] = "Preparing…"
+        Task { @MainActor in
+            defer { self.profileOperations.removeValue(forKey: name) }
+            do { try await self.ensureCopy(a) }
+            catch { self.error = error.localizedDescription; return }
+            self.accounts.append(a); Registry.save(self.accounts); log("added \(name)")
+            self.makeLauncher(a)
+        }
     }
-
     /// Removes the account entry, its copy of Claude.app and its launcher. The data folder (the sign-in) is kept.
     func remove(_ account: Account) {
+        guard profileOperations[account.name] == nil else {
+            error = "Wait for the current operation on \(account.name) to finish before removing it."
+            return
+        }
         let snapshot: [ClaudeProcess]
         do {
             snapshot = try processes()
