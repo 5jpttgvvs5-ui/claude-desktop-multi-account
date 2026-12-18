@@ -48,6 +48,8 @@ The local build is ad-hoc signed. macOS may require you to open it from Finder u
 3. Choose **Add account** to create the second profile, but do not start its sign-in yet.
 4. Enable **Ask which account for links** in the manager **before** starting the new profile's sign-in.
 5. Start the second profile and complete sign-in in the browser. When macOS sends the `claude://` callback, choose the second profile.
+6. macOS may ask for Automation permission so the manager can send the callback directly to Claude. Approve **Claude Multi Account → Claude** under **System Settings → Privacy & Security → Automation**.
+7. After the manager sends the link, verify the account inside Claude. Only then choose **Sign-in completed** in the manager. If Claude did not sign in, choose **Retry delivery**; the callback remains queued until confirmed or discarded.
 
 Do not assume the callback was routed correctly just because the browser says sign-in completed. Confirm inside the selected Claude window that the expected account is signed in, then confirm the original profile remains signed in.
 
@@ -63,13 +65,14 @@ Do not assume the callback was routed correctly just because the browser says si
 
 - Claude Desktop's handling of `--user-data-dir`, app-copy identity, and custom URL callbacks may change between releases.
 - An in-app Claude auto-update may relaunch a copy without retaining its profile argument. The manager cannot patch Claude's updater; verify every update before relying on it.
-- macOS accepting an `NSWorkspace.open` request does not prove that Claude consumed the callback in the selected profile. This still requires a real two-account test.
+- A successful direct-PID Apple Event send does not prove that Claude consumed the callback or completed OAuth. The manager now keeps the callback queued until the user confirms the account in Claude; this is an explicit human check, not an independent acknowledgement from Claude.
+- If process enumeration, executable-path inspection, or Claude argv inspection fails, the app reports the state as unavailable and blocks launch, removal, backup, and restore rather than assuming no Claude process is running.
 - Multiple Claude windows may share the same Dock icon.
 - Live verification of simultaneous sign-in, callback delivery, and account isolation remains a required manual test on macOS. See [docs/VERIFICATION.md](docs/VERIFICATION.md).
 
 ## Backups
 
-Use an account's menu to create or restore an encrypted `.cmabackup` file. The AES-256 key is stored in the current macOS user's Keychain with device-only accessibility; the backup file itself contains only AES-GCM authenticated ciphertext bound to the profile name. A backup cannot be restored into a differently named profile. This design is intended for recovery on the same Mac and macOS user account. Losing the Keychain item means the backup cannot be decrypted. The app never uploads backups. Restore is refused while the profile is running, rejects symbolic links in the archive, and moves the existing profile to a unique rollback directory before replacing it.
+Use an account's menu to create or restore an encrypted `.cmabackup` file. The AES-256 key is stored in the current macOS user's Keychain with device-only accessibility; the backup file itself contains only AES-GCM authenticated ciphertext bound to the profile name. A backup cannot be restored into a differently named profile and is not portable to another Mac. Restore requires the original Keychain item, rechecks that Claude is stopped, rejects symbolic links, and keeps the previous profile in a same-volume rollback directory. This release caps archives at 1 GiB and expanded profiles at 4 GiB because its CryptoKit AES-GCM operation is one-shot; larger profiles are rejected to bound memory use. A profile backup contains local Claude data and may include authentication/session material, so store it as carefully as the live profile. The app never uploads backups.
 
 ## Security
 

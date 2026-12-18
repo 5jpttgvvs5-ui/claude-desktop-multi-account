@@ -13,13 +13,13 @@ The manager can improve routing interception and profile checks, but it cannot g
 
 ### Critical / release blocker
 
-**OAuth callback target is not verifiable.** The manager can receive a `claude://` URL, present a chooser, and ask macOS to open the URL with an app bundle path. Launch Services acceptance is not proof that the intended Claude process consumed it. The original upstream report demonstrates that the default protocol-handler behavior can focus the wrong instance. A real two-account OAuth test is a release blocker.
+**OAuth completion is not observable to the manager.** The callback is now delivered through a standard PID-addressed `GURL` / `kAEGetURL` Apple Event. Immediately before sending, the manager re-enumerates processes and verifies the selected PID, executable path, and profile argument. After macOS accepts the send, the callback remains queued until the user confirms the expected account is signed in inside Claude, or retries/discards it. This removes silent queue deletion but is not an application-level acknowledgement from Claude. A real two-account OAuth test remains a release blocker.
 
 ### High
 
 **Claude updater can lose profile launch context.** The manager does not control Claude's internal stealth-update/relaunch path. A copied bundle may still update itself or relaunch without the expected user-data directory. The app must not silently report the profile as running unless process inspection finds the expected executable and profile argument. Manual post-update verification remains mandatory.
 
-**Process detection was too dependent on human-readable command text.** Shell-quoted command output can be ambiguous for paths with spaces or repeated prefixes. The hardening branch uses macOS process APIs to retrieve executable paths and argv, and matches the parsed profile argument exactly. Kernel process inspection may still be unavailable for protected or short-lived processes; in those cases the manager must fail closed rather than infer a profile.
+**Process inspection must fail closed.** The hardening branch now treats failed `ps` enumeration, unreadable Claude executable paths, and unreadable Claude argv as an unavailable process snapshot. Launch, removal, backup, and restore stop rather than interpreting an incomplete snapshot as “no Claude process.” The UI displays the unknown state and disables risky controls.
 
 **Launcher ownership was under-specified.** Previously, an existing path with the expected launcher filename could be removed without proving it belonged to this app. The hardening branch now requires a matching bundle identifier and a project-owned marker before replacement or deletion. Existing unmarked paths are intentionally preserved.
 
@@ -35,7 +35,7 @@ The manager can improve routing interception and profile checks, but it cannot g
 
 - Multiple windows may share one Dock icon.
 - App-copy refresh and external app updates need clear user messaging.
-- Encrypted profile backup/restore is implemented with AES-GCM, an account-name-bound authentication context, and a Keychain-held device-only key. Automated tests cover round-trip encryption, wrong-account rejection, and tamper detection. End-to-end ditto archive/restore still requires macOS validation.
+- Encrypted profile backup/restore uses AES-GCM, an account-name-bound authentication context, and a Keychain-held device-only key. Restore now refuses to create a new key when the original Keychain item is missing, checks that Claude is stopped before archive work and immediately before profile replacement, extracts on the target profile's volume, validates the expected top-level folder, and enforces 1 GiB compressed / 4 GiB expanded limits. CryptoKit is still one-shot; larger profiles require a future streaming-encryption implementation. Live archive/restore still needs macOS validation.
 - A successful compile does not prove account separation or OAuth correctness.
 
 ## Security and privacy controls
@@ -44,7 +44,7 @@ The manager can improve routing interception and profile checks, but it cannot g
 - Callback display must omit path, query, fragment, user-info and port.
 - Profile directories and registry/log paths require conservative permissions and symlink checks.
 - Deletion is limited to directories and launchers whose ownership can be established.
-- The manager must never inspect or export Claude authentication databases, cookies, tokens or browser storage.
+- Profile backup archives the user's own Claude data directory, which may contain authentication/session material; it is locally encrypted but must be treated as highly sensitive. The manager must never separately inspect or export cookies, tokens, or browser storage.
 
 ## Required acceptance evidence
 

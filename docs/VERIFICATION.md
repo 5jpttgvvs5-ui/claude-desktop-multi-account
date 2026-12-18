@@ -17,7 +17,11 @@ This document separates source-level checks from tests that must run on a real m
 - The upstream callback-routing report #98549 was still open when checked on 2026-12-17; it had one comment and described the callback being delivered to the first-registered running instance.
 - The update/relaunch report #115907 was also still open when checked on 2026-12-17 (labelled `invalid` in the issue tracker, but not technically resolved by a maintainer reply in the issue body). Its reproduction describes the `--user-data-dir` argument being lost on stealth-update relaunch.
 - Process matching has been changed to enumerate PIDs, then read executable paths and NUL-separated argv via macOS APIs. Unit coverage exercises exact argument parsing, including paths with spaces and duplicate/empty flags.
-- Pending callbacks now use an in-memory FIFO with deduplication, capacity limits, expiry, cancellation, and retry retention after a failed dispatch.
+- Pending callbacks use an in-memory FIFO with duplicate suppression, capacity limits, expiry, cancellation, retry retention, and a post-send confirmation step. The callback is not removed just because macOS accepted an Apple Event; the user confirms the account inside Claude or retries/discards the link.
+- Process inspection failures and unreadable Claude identity/argv now fail closed, with process-sensitive operations disabled while state is unknown.
+- Registry entries are validated against canonical per-account data and app paths; existing app copies must identify as Claude before they can be managed or removed.
+- Clone staging uses unique sibling paths so fixed `.new` / `.previous` filenames cannot overwrite unrelated user files.
+- Backup/restore rechecks process state, restores on the same volume, rejects missing Keychain keys without creating replacements, and enforces fixed archive/profile size ceilings.
 - Account launcher deletion/replacement now requires a project marker and matching bundle identifier. Unmarked launchers are left untouched.
 - URL routing stores the previous registered handler and attempts to restore it when routing is disabled or LaunchAgent startup fails.
 - Profile backups use AES-GCM with a Keychain-held, device-only key and bind encrypted data to the profile name. Unit coverage exercises encryption/decryption, cross-account rejection, and tamper detection; the complete archive/restore workflow still needs macOS validation.
@@ -26,8 +30,9 @@ This document separates source-level checks from tests that must run on a real m
 
 These checks require a macOS runner or the target Mac:
 
-- [ ] GitHub Actions macOS regression test passes.
-- [ ] Universal arm64/x86_64 app build and signature verification pass.
+- [x] GitHub Actions macOS regression test passed on the latest fully verified commit before the current hardening changes.
+- [x] Universal arm64/x86_64 app build and signature verification passed on the same verified commit.
+- [ ] Current hardening head passes regression tests, universal build, and signature verification.
 - [ ] App launches on macOS 13+ with Claude Desktop installed.
 - [ ] Two Claude windows run simultaneously with distinct data directories.
 - [ ] A second-account browser sign-in callback opens the account chooser.
