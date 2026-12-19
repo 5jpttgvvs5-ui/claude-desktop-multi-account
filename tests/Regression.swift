@@ -382,6 +382,29 @@ struct Regression {
         try fs.removeItem(atPath: Paths.log)
 
 
+
+        // Only one manager process may own the registry/profile mutation lock.
+        let lockPath = temp + "/instance-lock/manager.lock"
+        guard let firstLock = ManagerInstanceLock.acquire(at: lockPath) else {
+            preconditionFailure("The first manager instance could not acquire its lock.")
+        }
+        precondition(ManagerInstanceLock.acquire(at: lockPath) == nil,
+                     "A second manager instance acquired an already-held lock.")
+        ManagerInstanceLock.releaseForTesting(firstLock)
+        guard let reacquiredLock = ManagerInstanceLock.acquire(at: lockPath) else {
+            preconditionFailure("The manager lock was not released after its owner exited.")
+        }
+        ManagerInstanceLock.releaseForTesting(reacquiredLock)
+
+        let symlinkLockPath = temp + "/instance-lock/symlink.lock"
+        let lockTarget = temp + "/instance-lock/foreign-target"
+        try "untouched".write(toFile: lockTarget, atomically: true, encoding: .utf8)
+        try fs.createSymbolicLink(atPath: symlinkLockPath, withDestinationPath: lockTarget)
+        precondition(ManagerInstanceLock.acquire(at: symlinkLockPath) == nil,
+                     "The manager lock followed a symbolic link.")
+        let lockTargetContents = try String(contentsOfFile: lockTarget, encoding: .utf8)
+        precondition(lockTargetContents == "untouched")
+
         Registry.save([profile])
         let registryAttributes = try fs.attributesOfItem(atPath: Paths.registry)
         let permissions = (registryAttributes[.posixPermissions] as? NSNumber)?.intValue ?? 0o777
