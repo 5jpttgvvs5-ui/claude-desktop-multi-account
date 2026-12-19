@@ -370,6 +370,16 @@ struct Regression {
         let journal = try String(contentsOfFile: Paths.log, encoding: .utf8)
         precondition(journal.contains("link received") && journal.contains("deliver to work"))
         precondition(!journal.contains("private-") && !journal.lowercased().contains("claude:"))
+        
+        // A pre-existing symlink at the log path must never redirect log writes.
+        try fs.removeItem(atPath: Paths.log)
+        let logTarget = temp + "/external-log-target"
+        try "do-not-touch".write(toFile: logTarget, atomically: true, encoding: .utf8)
+        try fs.createSymbolicLink(atPath: Paths.log, withDestinationPath: logTarget)
+        log("this must not reach the symlink target")
+        precondition(try String(contentsOfFile: logTarget, encoding: .utf8) == "do-not-touch")
+        try fs.removeItem(atPath: Paths.log)
+
 
         Registry.save([profile])
         let registryAttributes = try fs.attributesOfItem(atPath: Paths.registry)
