@@ -11,7 +11,8 @@ if grep -R -n -E 'import Sparkle|SPUStandardUpdaterController|URLSession|URLRequ
 fi
 
 # Release-validation helpers must remain syntactically valid.
-bash -n scripts/audit-manager-network.sh scripts/notarize-app.sh
+bash -n scripts/audit-manager-network.sh
+bash -n scripts/notarize-app.sh
 
 # The updater implementation and every UI reference to it must stay removed.
 if grep -R -n -E 'Updates(\.shared|\.\$found)|Check for Updates|A new version is ready' Sources/ClaudeAccounts; then
