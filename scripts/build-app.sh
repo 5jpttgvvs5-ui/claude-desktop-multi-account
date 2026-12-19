@@ -36,6 +36,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleShortVersionString</key><string>${VERSION}</string>
   <key>CFBundleVersion</key><string>${VERSION}</string>
   <key>NSHumanReadableCopyright</key><string>Copyright 2026 Project Contributors. MIT License.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Claude Multi Account sends sign-in links directly to the Claude profile you select.</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
@@ -49,10 +50,19 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 
+ENTITLEMENTS="$BUILD/claude-multi-account-entitlements.plist"
+cat > "$ENTITLEMENTS" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>com.apple.security.automation.apple-events</key><true/>
+</dict></plist>
+PLIST
+
 if [[ "$IDENTITY" == "-" ]]; then
-  codesign --force --sign - "$APP"
+  codesign --force --entitlements "$ENTITLEMENTS" --sign - "$APP"
 else
-  codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
+  codesign --force --options runtime --entitlements "$ENTITLEMENTS" --timestamp --sign "$IDENTITY" "$APP"
 fi
 codesign --verify --deep --strict "$APP"
 echo "Built $APP ($VERSION)"

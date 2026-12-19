@@ -2,6 +2,7 @@ import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Task { @MainActor in Manager.shared.recoverInterruptedOperations() }
         // SwiftUI rebuilds the menu bar now and then; hide the unneeded Edit and View menus again each time.
         NotificationCenter.default.addObserver(forName: NSApplication.didUpdateNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { hideUnneededMenus() }
@@ -12,10 +13,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor in
             let m = Manager.shared
             for url in urls {
-                switch url.scheme {
+                switch url.scheme?.lowercased() {
                 case "claude": m.route(url)
                 case "claudeaccounts": // claudeaccounts://launch/<name>, from the per-account launcher apps
-                    if url.host == "launch", let a = m.accounts.first(where: { $0.name == url.lastPathComponent }) {
+                    if url.host?.lowercased() == "launch", let a = m.accounts.first(where: { $0.name == url.lastPathComponent }) {
                         m.startReportingErrors(a)
                     }
                 default: break
@@ -79,9 +80,6 @@ struct ClaudeAccountsApp: App {
         .commands {
             CommandGroup(replacing: .appInfo) {
                 Button("About Claude Multi Account") { showAbout() }
-                #if canImport(Sparkle)
-                Button("Check for Updates…") { Updates.shared.checkNow() }.disabled(!Updates.shared.enabled)
-                #endif
             }
             CommandGroup(replacing: .newItem) {
                 Button("Add Account…") { Manager.shared.showAdd = true }.keyboardShortcut("n")
@@ -125,6 +123,11 @@ enum Entry {
                 exit(args.count > 2 && MainActor.assumeIsolated({ renderDmgBackground(to: args[2]) }) ? 0 : 1)
             default: break
             }
+        }
+        guard ManagerInstanceLock.acquireForApplication() else {
+            // A manager process already owns the registry/profile mutation lock.
+            // Do not start a second UI instance against the same local state.
+            exit(0)
         }
         ClaudeAccountsApp.main()
     }

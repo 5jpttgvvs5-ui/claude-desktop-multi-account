@@ -50,7 +50,6 @@ struct SectionLabel: View {
 
 struct ContentView: View {
     @EnvironmentObject var m: Manager
-    @ObservedObject private var updates = Updates.shared
     @State private var newName = ""
     @State private var firstName = "personal"
     @State private var pulse = false
@@ -81,10 +80,10 @@ struct ContentView: View {
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .disabled(m.startupRecoveryInProgress)
         .onAppear { m.refresh(); m.healAgentPath() }
         .onReceive(tick) { _ in m.refresh() }
         .onChange(of: m.running.count) { n in if n > 0 { cheer() } }
-        .onReceive(Updates.shared.$found) { if $0 > Date() { happyUntil = $0 } }
         .alert("Claude Multi Account", isPresented: Binding(get: { m.error != nil }, set: { if !$0 { m.error = nil } })) {
             Button("OK") { m.error = nil }
         } message: { Text(m.error ?? "") }
@@ -135,8 +134,11 @@ struct ContentView: View {
 
     private var bubbleText: String {
         let n = m.accounts.count, up = m.running.count
+        if m.startupRecoveryInProgress { return "Checking for interrupted file operations…" }
+        if let warning = m.startupRecoveryWarning { return warning }
+        if let account = m.callbackAwaitingConfirmationFor { return "Check Claude: did sign-in finish in \(account)?" }
+        if m.processInspectionUnavailable { return m.processInspectionWarning ?? "I can't safely verify which Claude profiles are running." }
         if m.pendingLink != nil { return "Which account should open this link?" }
-        if updates.available { return "A new version is ready. See the app menu." }
         if up == 0 { return "Hi! Pick an account to start." }
         if up == n { return n == 1 ? "All set, it's running." : "All \(n) running." }
         return "\(up) of \(n) running."
@@ -144,34 +146,44 @@ struct ContentView: View {
 
     private func row(_ a: Account) -> some View {
         let isUp = m.running[a.name] != nil
+        let operation = m.profileOperations[a.name]
+        let isBusy = operation != nil
         return Card {
             HStack(spacing: 14) {
                 BadgeView(name: a.name)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(a.name).font(.system(size: 16, weight: .semibold))
                     HStack(spacing: 5) {
-                        Circle().fill(isUp ? Color.green : Color.secondary.opacity(0.45)).frame(width: 6, height: 6)
-                        Text(isUp ? "Running" : "Not running").font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(isUp ? Color.green : Color.secondary)
+                        Circle().fill(isBusy || m.processInspectionUnavailable ? Color.orange : (isUp ? Color.green : Color.secondary.opacity(0.45))).frame(width: 6, height: 6)
+                        Text(operation ?? (m.processInspectionUnavailable ? "Status unavailable" : (isUp ? "Running" : "Not running"))).font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(isBusy || m.processInspectionUnavailable ? Color.orange : (isUp ? Color.green : Color.secondary))
                     }
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(Capsule().fill(isUp ? Color.green.opacity(0.13) : Color.primary.opacity(0.06)))
                 }
                 Spacer()
                 if m.pendingLink != nil {
-                    Button("Open link") { m.openPendingLink(in: a) }.buttonStyle(.borderedProminent).controlSize(.large)
+                    Button(m.callbackAwaitingConfirmationFor != nil ? "Sent" : (m.callbackDeliveryInProgress ? "Opening…" : "Open link")) { m.openPendingLink(in: a) }
+                        .buttonStyle(.borderedProminent).controlSize(.large)
+                        .disabled(m.callbackDeliveryInProgress || m.callbackAwaitingConfirmationFor != nil || m.processInspectionUnavailable || isBusy)
                 } else {
-                    Button(isUp ? "Show" : "Start") { m.startReportingErrors(a) }
+                    Button(isBusy ? "Working…" : (isUp ? "Show" : "Start")) { m.startReportingErrors(a) }
                         .buttonStyle(.bordered).controlSize(.large).foregroundStyle(isUp ? Color.primary : Color.accentColor)
+                        .disabled(m.processInspectionUnavailable || isBusy)
                 }
                 Menu {
-                    Button(m.hasLauncher(a) ? "Recreate launcher" : "Create launcher in Applications") { m.makeLauncher(a) }
+                    Button(m.hasLauncher(a) ? "Recreate launcher" : "Create launcher in Applications") { m.makeLauncher(a) }.disabled(isBusy)
                     Button("Show data folder") {
                         let dir = a.dataDir ?? Paths.appSupport + "/Claude"
                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: dir)])
                     }
+                    Button("Back up profile…") { m.backupProfile(a) }.disabled(m.processInspectionUnavailable || isBusy)
+                    Button("Restore profile…", role: .destructive) { m.restoreProfile(a) }.disabled(m.processInspectionUnavailable || isBusy)
                     Divider()
-                    Button("Remove account…", role: .destructive) { m.remove(a) }
+                    Button("Export backup recovery key…") { m.exportBackupRecoveryKey() }
+                    Button("Import backup recovery key…") { m.importBackupRecoveryKey() }
+                    Divider()
+                    Button("Remove account…", role: .destructive) { m.remove(a) }.disabled(isBusy)
                 } label: { Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold)).frame(width: 26, height: 26) }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             }
@@ -207,11 +219,34 @@ struct ContentView: View {
                     Image(systemName: "arrow.down.right.and.arrow.up.left").font(.system(size: 15, weight: .bold))
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Choose an account below").font(.system(size: 16, weight: .bold))
-                    Text("A claude:// link is waiting for you.").font(.callout).opacity(0.9)
+                    if let account = m.callbackAwaitingConfirmationFor {
+                        Text("Check \(account) in Claude").font(.system(size: 16, weight: .bold))
+                        Text("The link was sent. Confirm only after Claude shows the expected signed-in account.")
+                            .font(.callout).opacity(0.9)
+                    } else {
+                        Text("Choose an account below").font(.system(size: 16, weight: .bold))
+                        Text(m.pendingCallbacks.count > 1
+                             ? "\(m.pendingCallbacks.count) callback links are queued."
+                             : "A claude:// link is waiting for you.")
+                            .font(.callout).opacity(0.9)
+                    }
                 }
                 Spacer()
-                Button("Cancel") { m.pendingLink = nil }.buttonStyle(.bordered).tint(.white).keyboardShortcut(.cancelAction)
+                Button(m.callbackAwaitingConfirmationFor == nil ? "Cancel" : "Discard") { m.cancelPendingLink() }
+                    .buttonStyle(.bordered).tint(.white).keyboardShortcut(.cancelAction)
+                    .disabled(m.callbackDeliveryInProgress)
+            }
+            if m.callbackAwaitingConfirmationFor != nil {
+                HStack {
+                    Button("Retry delivery") { m.retryCallbackDelivery() }
+                        .buttonStyle(.bordered).tint(.white)
+                    Spacer()
+                    Button("Sign-in completed") { m.confirmCallbackCompleted() }
+                        .buttonStyle(.borderedProminent).tint(.white)
+                        .foregroundStyle(Color.accentColor)
+                }
+                Text("If the account is not signed in, choose Retry delivery. The callback stays queued until you confirm.")
+                    .font(.caption).opacity(0.9)
             }
             Text(verbatim: preview).font(.system(size: 11, design: .monospaced))
                 .lineLimit(1).truncationMode(.middle).help(Text(verbatim: preview))

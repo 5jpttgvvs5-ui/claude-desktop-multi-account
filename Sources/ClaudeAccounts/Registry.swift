@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// One Claude desktop account: its own data folder and its own copy of Claude.app.
@@ -46,25 +47,65 @@ func log(_ message: String) {
     guard (try? fm.destinationOfSymbolicLink(atPath: Paths.log)) == nil else { return }
     let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm:ss"
     let line = "\(f.string(from: Date())) \(message)\n"
-    if let h = FileHandle(forWritingAtPath: Paths.log) {
-        h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close()
-    } else {
-        try? line.write(toFile: Paths.log, atomically: true, encoding: .utf8)
+
+    // Open the log without following a symlink. A separate lstat-style check above
+    // is not sufficient on its own because the path can be swapped before open().
+    let descriptor = Darwin.open(Paths.log, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW, mode_t(0o600))
+    guard descriptor >= 0 else { return }
+    defer { _ = Darwin.close(descriptor) }
+    guard Darwin.fchmod(descriptor, mode_t(0o600)) == 0 else { return }
+
+    let bytes = Array(line.utf8)
+    var offset = 0
+    while offset < bytes.count {
+        let written = bytes.withUnsafeBytes { storage -> Int in
+            guard let base = storage.baseAddress else { return -1 }
+            return Darwin.write(descriptor, base.advanced(by: offset), bytes.count - offset)
+        }
+        guard written > 0 else { return }
+        offset += written
     }
-    try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: Paths.log)
 }
 
 /// accounts.tsv: name <TAB> data dir ("-" = Claude default) <TAB> app path
 enum Registry {
     static func load() -> [Account] {
-        guard let text = try? String(contentsOfFile: Paths.registry, encoding: .utf8) else { return [] }
+        // Treat the registry as untrusted local input. Refuse symlinks, non-regular files,
+        // and oversized files rather than following an arbitrary path or parsing unbounded data.
+        let fm = FileManager.default
+        guard (try? fm.destinationOfSymbolicLink(atPath: Paths.root)) == nil,
+              (try? fm.destinationOfSymbolicLink(atPath: Paths.registry)) == nil,
+              let attributes = try? fm.attributesOfItem(atPath: Paths.registry),
+              (attributes[.type] as? FileAttributeType) == .typeRegular,
+              ((attributes[.size] as? NSNumber)?.intValue ?? Int.max) <= 1_048_576,
+              let text = try? String(contentsOfFile: Paths.registry, encoding: .utf8) else { return [] }
+        var seen = Set<String>()
         return text.split(separator: "\n").compactMap { line in
             guard !line.hasPrefix("#") else { return nil }
-            let f = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
-            guard f.count == 3, validName(f[0]) else { return nil }
-            return Account(name: f[0], dataDir: f[1] == "-" ? nil : f[1],
-                           appPath: f[1] == "-" ? (Paths.sourceApp ?? f[2]) : f[2])
+            let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            guard fields.count == 3, validName(fields[0]) else { return nil }
+            guard seen.insert(fields[0].lowercased()).inserted else { return nil }
+
+            if fields[1] == "-" {
+                let storedDefault = URL(fileURLWithPath: fields[2]).standardizedFileURL.path
+                let allowedDefaults = Set([
+                    "/Applications/Claude.app",
+                    Paths.home + "/Applications/Claude.app"
+                ])
+                guard allowedDefaults.contains(storedDefault) else { return nil }
+                return Account(name: fields[0], dataDir: nil,
+                               appPath: Paths.sourceApp ?? storedDefault)
+            }
+
+            let expectedData = Paths.appSupport + "/Claude-" + fields[0]
+            let expectedApp = Paths.apps + "/" + fields[0] + "/Claude.app"
+            guard URL(fileURLWithPath: fields[1]).standardizedFileURL.path ==
+                    URL(fileURLWithPath: expectedData).standardizedFileURL.path,
+                  URL(fileURLWithPath: fields[2]).standardizedFileURL.path ==
+                    URL(fileURLWithPath: expectedApp).standardizedFileURL.path else { return nil }
+            return Account(name: fields[0], dataDir: expectedData, appPath: expectedApp)
         }
+
     }
 
     static func save(_ accounts: [Account]) {
