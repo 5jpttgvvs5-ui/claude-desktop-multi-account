@@ -25,6 +25,10 @@ This project uses separate Claude app copies and separate `--user-data-dir` fold
 - Build per-profile launchers in a verified staging bundle before replacing an existing managed launcher; foreign or redirected launcher paths are left untouched.
 - Offer user-selected profile backups encrypted with AES-GCM. The encryption key is held in the current macOS user's Keychain; an optional recovery-key file supports migration to another Mac.
 
+## Release validation
+
+The live OAuth, manager-only network observation, macOS backup integration, and Developer ID notarization acceptance plan is documented in [docs/LIVE_RELEASE_VALIDATION.md](docs/LIVE_RELEASE_VALIDATION.md). The repository includes supporting network-audit and notarization scripts; live OAuth and notarization still require a target Mac, test accounts, and the owner's Apple Developer signing setup.
+
 ## Requirements
 
 - macOS 13 or later.
