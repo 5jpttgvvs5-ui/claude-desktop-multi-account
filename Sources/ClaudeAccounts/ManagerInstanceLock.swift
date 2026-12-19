@@ -28,8 +28,16 @@ enum ManagerInstanceLock {
         var info = stat()
         guard Darwin.fstat(fd, &info) == 0,
               (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
-              Darwin.fchmod(fd, mode_t(0o600)) == 0,
-              Darwin.flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+              Darwin.fchmod(fd, mode_t(0o600)) == 0 else {
+            _ = Darwin.close(fd)
+            return nil
+        }
+        var lock = Darwin.flock()
+        lock.l_type = Int16(F_WRLCK)
+        lock.l_whence = Int16(SEEK_SET)
+        lock.l_start = 0
+        lock.l_len = 0
+        guard Darwin.fcntl(fd, F_SETLK, &lock) == 0 else {
             _ = Darwin.close(fd)
             return nil
         }
@@ -37,7 +45,12 @@ enum ManagerInstanceLock {
     }
 
     static func releaseForTesting(_ descriptor: Int32) {
-        _ = Darwin.flock(descriptor, LOCK_UN)
+        var lock = Darwin.flock()
+        lock.l_type = Int16(F_UNLCK)
+        lock.l_whence = Int16(SEEK_SET)
+        lock.l_start = 0
+        lock.l_len = 0
+        _ = Darwin.fcntl(descriptor, F_SETLK, &lock)
         _ = Darwin.close(descriptor)
     }
 }
