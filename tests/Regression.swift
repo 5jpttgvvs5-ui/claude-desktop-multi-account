@@ -202,8 +202,14 @@ struct Regression {
         let targetForB = eventForB.attributeDescriptor(forKeyword: AEKeyword(keyAddressAttr))
         precondition(targetForA?.descriptorType == DescType(typeKernelProcessID))
         precondition(targetForB?.descriptorType == DescType(typeKernelProcessID))
-        precondition(targetForA?.int32Value == pid_t(getpid()))
-        precondition(targetForB?.int32Value == pid_t(getppid()))
+        let expectedTargetA = NSAppleEventDescriptor(processIdentifier: pid_t(getpid()))
+        let expectedTargetB = NSAppleEventDescriptor(processIdentifier: pid_t(getppid()))
+        precondition(targetForA?.data == expectedTargetA.data,
+                     "Callback A Apple Event did not encode the selected process identifier.")
+        precondition(targetForB?.data == expectedTargetB.data,
+                     "Callback B Apple Event did not encode the selected process identifier.")
+        precondition(targetForA?.data != targetForB?.data,
+                     "Two callback Apple Events unexpectedly target the same process.")
         precondition(eventForA.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue == callbackForA.absoluteString)
         precondition(eventForB.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue == callbackForB.absoluteString)
 
