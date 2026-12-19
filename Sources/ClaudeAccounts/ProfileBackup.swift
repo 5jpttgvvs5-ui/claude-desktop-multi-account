@@ -621,7 +621,8 @@ enum ProfileBackup {
         let journal = try OperationJournal.begin(
             accountName: account.name,
             targetPath: profileDirectory,
-            rollbackPath: rollback
+            rollbackPath: rollback,
+            id: operationID
         )
         if currentExists {
             guard (try? fm.destinationOfSymbolicLink(atPath: profileDirectory)) == nil else {
