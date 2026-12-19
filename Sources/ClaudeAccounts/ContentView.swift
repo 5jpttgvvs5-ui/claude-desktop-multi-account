@@ -50,7 +50,6 @@ struct SectionLabel: View {
 
 struct ContentView: View {
     @EnvironmentObject var m: Manager
-    @ObservedObject private var updates = Updates.shared
     @State private var newName = ""
     @State private var firstName = "personal"
     @State private var pulse = false
@@ -85,7 +84,6 @@ struct ContentView: View {
         .onAppear { m.refresh(); m.healAgentPath() }
         .onReceive(tick) { _ in m.refresh() }
         .onChange(of: m.running.count) { n in if n > 0 { cheer() } }
-        .onReceive(Updates.shared.$found) { if $0 > Date() { happyUntil = $0 } }
         .alert("Claude Multi Account", isPresented: Binding(get: { m.error != nil }, set: { if !$0 { m.error = nil } })) {
             Button("OK") { m.error = nil }
         } message: { Text(m.error ?? "") }
@@ -141,7 +139,6 @@ struct ContentView: View {
         if let account = m.callbackAwaitingConfirmationFor { return "Check Claude: did sign-in finish in \(account)?" }
         if m.processInspectionUnavailable { return m.processInspectionWarning ?? "I can't safely verify which Claude profiles are running." }
         if m.pendingLink != nil { return "Which account should open this link?" }
-        if updates.available { return "A new version is ready. See the app menu." }
         if up == 0 { return "Hi! Pick an account to start." }
         if up == n { return n == 1 ? "All set, it's running." : "All \(n) running." }
         return "\(up) of \(n) running."
