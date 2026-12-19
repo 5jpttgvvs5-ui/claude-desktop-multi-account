@@ -21,7 +21,7 @@ Pass criteria: both accounts remain independently authenticated across restart; 
 
 ## B. Manager-only network observation
 
-Run `scripts/audit-manager-network.sh` on the target Mac after building the app. Close Claude Desktop and browsers first. Keep the manager idle for at least 90 seconds, then repeat while navigating its local UI.
+Run `bash scripts/audit-manager-network.sh` on the target Mac after building the app. Close Claude Desktop and browsers first. Keep the manager idle for at least 90 seconds, then repeat while navigating its local UI.
 
 The script samples the manager PID using `nettop` and `lsof`. Preserve the generated report with the build hash and macOS version. A 1-second polling interval can miss transient sockets, so the report is supporting evidence rather than proof of zero network activity. For release sign-off, supplement it with a process-attributed packet capture or endpoint security monitor and confirm that any browser/Claude traffic is excluded from the manager process.
 
@@ -40,7 +40,7 @@ For a final manual test, make a separate disposable Claude test profile, create 
 1. Install a valid Developer ID Application certificate in the macOS login keychain.
 2. Configure a notarytool Keychain profile locally using Apple's supported workflow. Do not commit credentials or export private keys into CI logs.
 3. Build with `SIGN_IDENTITY="Developer ID Application: ..."`.
-4. Run `SIGN_IDENTITY="Developer ID Application: ..." NOTARY_PROFILE="..." scripts/notarize-app.sh`.
+4. Run `SIGN_IDENTITY="Developer ID Application: ..." NOTARY_PROFILE="..." bash scripts/notarize-app.sh`.
 5. Verify `codesign --verify --deep --strict`, `xcrun stapler validate`, and `spctl --assess` on the final app.
 6. Test the stapled app on a clean Mac or a clean macOS user account.
 
