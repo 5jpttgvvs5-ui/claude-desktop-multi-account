@@ -18,6 +18,8 @@ enum ManagerInstanceLock {
     /// Exposed internally so regression tests can verify cross-process-style lock contention.
     static func acquire(at path: String) -> Int32? {
         let parent = (path as NSString).deletingLastPathComponent
+        let name = (path as NSString).lastPathComponent
+        guard !name.isEmpty, name != ".", name != ".." else { return nil }
         do {
             try FileManager.default.createDirectory(
                 atPath: parent,
@@ -25,12 +27,25 @@ enum ManagerInstanceLock {
                 attributes: [.posixPermissions: 0o700]
             )
         } catch { return nil }
+        guard (try? FileManager.default.destinationOfSymbolicLink(atPath: parent)) == nil else {
+            return nil
+        }
+        let directoryFD = Darwin.open(parent, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        guard directoryFD >= 0 else { return nil }
+        defer { _ = Darwin.close(directoryFD) }
+        var directoryInfo = stat()
+        guard Darwin.fstat(directoryFD, &directoryInfo) == 0,
+              (directoryInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
+              Darwin.fchmod(directoryFD, mode_t(0o700)) == 0 else { return nil }
 
-        let fd = Darwin.open(path, O_RDWR | O_CREAT | O_NOFOLLOW, mode_t(0o600))
+        // Resolve the lock file relative to the already-open directory descriptor.
+        // This prevents a path swap between validating the parent and opening the file.
+        let fd = Darwin.openat(directoryFD, name, O_RDWR | O_CREAT | O_NOFOLLOW, mode_t(0o600))
         guard fd >= 0 else { return nil }
         var info = stat()
         guard Darwin.fstat(fd, &info) == 0,
               (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              info.st_nlink == 1,
               Darwin.fchmod(fd, mode_t(0o600)) == 0 else {
             _ = Darwin.close(fd)
             return nil
