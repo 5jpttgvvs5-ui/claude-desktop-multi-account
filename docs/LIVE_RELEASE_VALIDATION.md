@@ -29,7 +29,7 @@ Pass criteria: no manager-owned outbound connection, DNS request, update request
 
 ## C. Backup/restore integration
 
-The regression suite now exercises a real macOS `ditto` archive round trip using a uniquely named synthetic profile directory and the current user's Keychain. It writes a known file, creates an encrypted backup, mutates the live file, restores the backup, and verifies the original bytes and private file permissions. It does not use or overwrite a real Claude profile.
+The regression suite now exercises a real macOS `ditto` archive round trip using a uniquely named synthetic profile directory and the current user's Keychain. It writes a known file, creates an encrypted backup, mutates the live file, restores the backup, and verifies the original bytes and private file permissions. It does not use or overwrite a real Claude profile. Keychain access remains part of the app's normal backup path and should be verified separately on the target Mac.
 
 Run `bash tests/regression.sh` on macOS. Preserve the CI log and confirm the integration test passes on both Apple Silicon and Intel runners if both architectures are release targets.
 
