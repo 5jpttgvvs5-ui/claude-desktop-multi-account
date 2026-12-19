@@ -22,7 +22,7 @@ open "$APP_PATH"
 
 PID=""
 for _ in $(seq 1 20); do
-  PID="$(pgrep -f "$APP_PATH/Contents/MacOS/" | head -n 1 || true)"
+  PID="$(pgrep -x ClaudeMultiAccount | head -n 1 || true)"
   [[ -n "$PID" ]] && break
   sleep 1
 done
