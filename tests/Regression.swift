@@ -414,6 +414,7 @@ struct Regression {
             accountName: "JournalRegression",
             targetPath: journalTarget,
             rollbackPath: journalRollback,
+            id: journalID,
             root: journalRoot
         )
         precondition(journal.phase == .prepared)
