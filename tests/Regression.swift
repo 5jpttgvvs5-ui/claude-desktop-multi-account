@@ -405,7 +405,8 @@ struct Regression {
         try ProfileBackup.createBackup(
             profileDirectory: integrationProfile,
             account: integrationAccount,
-            destination: integrationBackup
+            destination: integrationBackup,
+            keyData: testKey
         )
         let backupAttributes = try fs.attributesOfItem(atPath: integrationBackup.path)
         let backupMode = (backupAttributes[.posixPermissions] as? NSNumber)?.intValue ?? 0o777
@@ -419,7 +420,8 @@ struct Regression {
         try ProfileBackup.restoreBackup(
             from: integrationBackup,
             profileDirectory: integrationProfile,
-            account: integrationAccount
+            account: integrationAccount,
+            keyData: testKey
         )
         let restoredState = try String(
             contentsOfFile: integrationProfile + "/Local State/state.txt",
