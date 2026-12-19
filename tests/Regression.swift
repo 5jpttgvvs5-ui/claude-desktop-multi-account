@@ -365,14 +365,24 @@ struct Regression {
             atomically: true,
             encoding: .utf8
         )
-        defer { try? fs.removeItem(atPath: integrationProfile) }
+        defer {
+            try? fs.removeItem(atPath: integrationProfile)
+            let rollbackPrefix = "Claude-" + integrationName + ".pre-restore-"
+            if let entries = try? fs.contentsOfDirectory(atPath: Paths.appSupport) {
+                for entry in entries where entry.hasPrefix(rollbackPrefix) {
+                    try? fs.removeItem(atPath: Paths.appSupport + "/" + entry)
+                }
+            }
+        }
         try ProfileBackup.createBackup(
             profileDirectory: integrationProfile,
             account: integrationAccount,
             destination: integrationBackup
         )
         let backupAttributes = try fs.attributesOfItem(atPath: integrationBackup.path)
-        precondition((backupAttributes[.posixPermissions] as? NSNumber)?.intValue ?? 0o777 & 0o077 == 0)
+        let backupMode = (backupAttributes[.posixPermissions] as? NSNumber)?.intValue ?? 0o777
+        precondition((backupMode & 0o077) == 0,
+                     "The encrypted backup file is accessible to other local users.")
         try "mutated-live-profile".write(
             toFile: integrationProfile + "/Local State/state.txt",
             atomically: true,
