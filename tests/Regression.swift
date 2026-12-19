@@ -375,7 +375,7 @@ struct Regression {
             preconditionFailure("Truncated ZIP archive was accepted.")
         } catch { }
 
-        // Real macOS ditto + AES-GCM + Keychain backup/restore integration round trip.
+        // Real macOS ditto + AES-GCM backup/restore integration round trip with an isolated test key.
         // Uses a unique synthetic profile directory; never touches an actual Claude account.
         let integrationName = "cma-test-" + String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
         let integrationProfile = Paths.appSupport + "/Claude-" + integrationName
