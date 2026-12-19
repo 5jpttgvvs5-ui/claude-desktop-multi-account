@@ -341,6 +341,15 @@ struct Regression {
         let validZip = syntheticZip(name: "Claude-work/", unixMode: 0x41ed)
         let validatedZipSize = try ProfileBackup.validateZipArchive(validZip, expectedRoot: "Claude-work")
         precondition(validatedZipSize == 0)
+        // ditto may omit a separate ZIP entry for the kept parent directory.
+        let childOnlyZip = syntheticZip(
+            name: "Claude-work/Local State",
+            expandedSize: 1,
+            compressedSize: 1,
+            method: 0,
+            unixMode: 0x81a4
+        )
+        precondition(try ProfileBackup.validateZipArchive(childOnlyZip, expectedRoot: "Claude-work") == 1)
         do {
             _ = try ProfileBackup.validateZipArchive(
                 syntheticZip(name: "Claude-work/../escape.txt", unixMode: 0x81a4), expectedRoot: "Claude-work"
