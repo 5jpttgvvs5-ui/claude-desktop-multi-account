@@ -207,13 +207,19 @@ enum ProfileBackup {
                 messages.append("Restore recovery skipped for \(account.name): profile path validation failed.")
                 continue
             }
-            if fm.fileExists(atPath: target.path) { continue }
+            let journal = OperationJournal.pending().first {
+                $0.accountName == account.name && $0.targetPath == target.path
+            }
+            if fm.fileExists(atPath: target.path) {
+                if let journal { try? OperationJournal.finish(journal) }
+                continue
+            }
             guard let children = try? fm.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil) else {
                 messages.append("Restore recovery skipped for \(account.name): profile directory could not be listed.")
                 continue
             }
             let prefix = expectedName + ".pre-restore-"
-            let candidates = children.filter {
+            let discovered = children.filter {
                 let name = $0.lastPathComponent
                 return name.hasPrefix(prefix) &&
                        UUID(uuidString: String(name.dropFirst(prefix.count))) != nil &&
@@ -221,6 +227,9 @@ enum ProfileBackup {
                        (try? fm.destinationOfSymbolicLink(atPath: $0.path)) == nil &&
                        isRealDirectory($0.path)
             }
+            let candidates = journal.map { record in
+                discovered.filter { $0.path == record.rollbackPath }
+            } ?? discovered
             guard candidates.count == 1, let rollback = candidates.first else {
                 if candidates.count > 1 {
                     messages.append("Restore recovery skipped for \(account.name): multiple rollback folders need manual selection.")
@@ -240,6 +249,7 @@ enum ProfileBackup {
             }
             do {
                 try fm.moveItem(at: rollback, to: target)
+                if let journal { try? OperationJournal.finish(journal) }
                 messages.append("Recovered the previous \(account.name) profile after an interrupted restore.")
             } catch {
                 messages.append("Could not recover the previous \(account.name) profile automatically; its rollback folder was preserved.")
@@ -606,17 +616,45 @@ enum ProfileBackup {
         try ensureProfileStopped(account)
         let fm = FileManager.default
         let currentExists = fm.fileExists(atPath: profileDirectory)
-        let rollback = profileDirectory + ".pre-restore-" + UUID().uuidString
+        let operationID = UUID().uuidString
+        let rollback = profileDirectory + ".pre-restore-" + operationID
+        let journal = try OperationJournal.begin(
+            accountName: account.name,
+            targetPath: profileDirectory,
+            rollbackPath: rollback
+        )
         if currentExists {
             guard (try? fm.destinationOfSymbolicLink(atPath: profileDirectory)) == nil else {
+                try? OperationJournal.finish(journal)
                 throw ProfileBackupError.invalidTarget
             }
-            try fm.moveItem(atPath: profileDirectory, toPath: rollback)
+            do {
+                try fm.moveItem(atPath: profileDirectory, toPath: rollback)
+                var moved = journal
+                moved.phase = .originalMoved
+                try OperationJournal.update(moved)
+            } catch {
+                if !fm.fileExists(atPath: rollback) { try? OperationJournal.finish(journal) }
+                throw error
+            }
         }
         do {
             try fm.moveItem(at: children[0], to: URL(fileURLWithPath: profileDirectory))
+            var installed = journal
+            installed.phase = .replacementInstalled
+            try OperationJournal.update(installed)
+            try OperationJournal.finish(installed)
         } catch {
-            if currentExists { try? fm.moveItem(atPath: rollback, toPath: profileDirectory) }
+            if currentExists, fm.fileExists(atPath: rollback), !fm.fileExists(atPath: profileDirectory) {
+                do {
+                    try fm.moveItem(atPath: rollback, toPath: profileDirectory)
+                    try? OperationJournal.finish(journal)
+                } catch {
+                    // Leave the durable journal and rollback folder for startup recovery.
+                }
+            } else if !currentExists {
+                try? OperationJournal.finish(journal)
+            }
             throw error
         }
     }
