@@ -347,6 +347,51 @@ struct Regression {
             preconditionFailure("Truncated ZIP archive was accepted.")
         } catch { }
 
+        // Real macOS ditto + AES-GCM + Keychain backup/restore integration round trip.
+        // Uses a unique synthetic profile directory; never touches an actual Claude account.
+        let integrationName = "cma-test-" + String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
+        let integrationProfile = Paths.appSupport + "/Claude-" + integrationName
+        let integrationAccount = Account(
+            name: integrationName,
+            dataDir: integrationProfile,
+            appPath: temp + "/SyntheticClaude.app"
+        )
+        let integrationBackup = URL(fileURLWithPath: temp).appendingPathComponent("profile-integration.cma")
+        try fs.createDirectory(atPath: integrationProfile, withIntermediateDirectories: true,
+                               attributes: [.posixPermissions: 0o700])
+        try fs.createDirectory(atPath: integrationProfile + "/Local State", withIntermediateDirectories: true)
+        try "original-profile-state".write(
+            toFile: integrationProfile + "/Local State/state.txt",
+            atomically: true,
+            encoding: .utf8
+        )
+        defer { try? fs.removeItem(atPath: integrationProfile) }
+        try ProfileBackup.createBackup(
+            profileDirectory: integrationProfile,
+            account: integrationAccount,
+            destination: integrationBackup
+        )
+        let backupAttributes = try fs.attributesOfItem(atPath: integrationBackup.path)
+        precondition((backupAttributes[.posixPermissions] as? NSNumber)?.intValue ?? 0o777 & 0o077 == 0)
+        try "mutated-live-profile".write(
+            toFile: integrationProfile + "/Local State/state.txt",
+            atomically: true,
+            encoding: .utf8
+        )
+        try ProfileBackup.restoreBackup(
+            from: integrationBackup,
+            profileDirectory: integrationProfile,
+            account: integrationAccount
+        )
+        let restoredState = try String(
+            contentsOfFile: integrationProfile + "/Local State/state.txt",
+            encoding: .utf8
+        )
+        precondition(restoredState == "original-profile-state",
+                     "ditto backup/restore integration did not restore the original profile data.")
+        precondition(!OperationJournal.pending().contains(where: { $0.accountName == integrationName }),
+                     "A successful backup restore left a pending transaction journal.")
+
         let sample = Data("synthetic profile payload".utf8)
         let sealed = try ProfileBackup.encrypt(sample, keyData: testKey, accountName: "work")
         precondition(sealed != sample && !sealed.isEmpty)
