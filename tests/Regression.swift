@@ -189,6 +189,24 @@ struct Regression {
             preconditionFailure("A non-Claude URL was accepted for direct callback dispatch.")
         } catch { }
 
+        // Two queued callbacks must be independently addressable to two distinct PIDs.
+        let callbackForA = URL(string: "claude://login/callback?code=synthetic-a")!
+        let callbackForB = URL(string: "claude://login/callback?code=synthetic-b")!
+        let eventForA = try ClaudeAppleEventDispatcher.makeURLAppleEvent(
+            callbackForA, processIdentifier: pid_t(getpid())
+        )
+        let eventForB = try ClaudeAppleEventDispatcher.makeURLAppleEvent(
+            callbackForB, processIdentifier: pid_t(getppid())
+        )
+        let targetForA = eventForA.attributeDescriptor(forKeyword: AEKeyword(keyAddressAttr))
+        let targetForB = eventForB.attributeDescriptor(forKeyword: AEKeyword(keyAddressAttr))
+        precondition(targetForA?.descriptorType == DescType(typeKernelProcessID))
+        precondition(targetForB?.descriptorType == DescType(typeKernelProcessID))
+        precondition(targetForA?.int32Value == pid_t(getpid()))
+        precondition(targetForB?.int32Value == pid_t(getppid()))
+        precondition(eventForA.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue == callbackForA.absoluteString)
+        precondition(eventForB.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue == callbackForB.absoluteString)
+
         // App-copy recovery restores the old bundle if a crash happened between renames.
         let recoveryAppParent = apps + "/work"
         let appRollback = recoveryAppParent + "/.Claude-" + UUID().uuidString + ".previous"
