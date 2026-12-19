@@ -29,12 +29,12 @@ enum OperationJournal {
         let id = UUID().uuidString
         let target = URL(fileURLWithPath: targetPath).standardizedFileURL.path
         let rollback = URL(fileURLWithPath: rollbackPath).standardizedFileURL.path
-        let expected = accountName == "default" ? "Claude" : "Claude-" + accountName
-        guard Registry.validName(accountName) || accountName == "default",
+        let targetName = URL(fileURLWithPath: target).lastPathComponent
+        guard Registry.validName(accountName),
               URL(fileURLWithPath: target).deletingLastPathComponent().path == Paths.appSupport,
-              URL(fileURLWithPath: target).lastPathComponent == expected,
+              targetName == "Claude" || targetName == "Claude-" + accountName,
               URL(fileURLWithPath: rollback).deletingLastPathComponent().path == Paths.appSupport,
-              URL(fileURLWithPath: rollback).lastPathComponent == expected + ".pre-restore-" + id else {
+              URL(fileURLWithPath: rollback).lastPathComponent == targetName + ".pre-restore-" + id else {
             throw OperationJournalError.invalidEntry
         }
         let entry = JournalEntry(id: id, accountName: accountName, targetPath: target,
@@ -85,15 +85,14 @@ enum OperationJournal {
     }
 
     private static func isValid(_ entry: JournalEntry) -> Bool {
-        guard UUID(uuidString: entry.id) != nil,
-              Registry.validName(entry.accountName) || entry.accountName == "default" else { return false }
-        let expected = entry.accountName == "default" ? "Claude" : "Claude-" + entry.accountName
+        guard UUID(uuidString: entry.id) != nil, Registry.validName(entry.accountName) else { return false }
         let target = URL(fileURLWithPath: entry.targetPath).standardizedFileURL
         let rollback = URL(fileURLWithPath: entry.rollbackPath).standardizedFileURL
+        let targetName = target.lastPathComponent
         return target.deletingLastPathComponent().path == Paths.appSupport &&
-            target.lastPathComponent == expected &&
+            (targetName == "Claude" || targetName == "Claude-" + entry.accountName) &&
             rollback.deletingLastPathComponent().path == Paths.appSupport &&
-            rollback.lastPathComponent == expected + ".pre-restore-" + entry.id
+            rollback.lastPathComponent == targetName + ".pre-restore-" + entry.id
     }
 
     private static func write(_ entry: JournalEntry, root: String) throws {
