@@ -124,6 +124,11 @@ enum Entry {
             default: break
             }
         }
+        guard ManagerInstanceLock.acquireForApplication() else {
+            // A manager process already owns the registry/profile mutation lock.
+            // Do not start a second UI instance against the same local state.
+            exit(0)
+        }
         ClaudeAccountsApp.main()
     }
 }
