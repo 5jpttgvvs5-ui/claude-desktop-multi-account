@@ -17,5 +17,5 @@ if grep -R -n -E 'Updates(\.shared|\.\$found)|Check for Updates|A new version is
 fi
 
 xcrun swiftc -module-cache-path "$scratch/modules" \
-  Sources/ClaudeAccounts/{Registry,AccountFiles,CallbackPreview,CallbackQueue,ProcessInspector,ProfileBackup,ClaudeAppleEventDispatcher}.swift tests/Regression.swift -o "$scratch/test"
+  Sources/ClaudeAccounts/{Registry,AccountFiles,CallbackPreview,CallbackQueue,ProcessInspector,ProfileBackup,ClaudeAppleEventDispatcher,ManagerInstanceLock}.swift tests/Regression.swift -o "$scratch/test"
 CLAUDE_MULTI_ACCOUNT_TEST_DIR="$scratch" CLAUDE_MULTI_ACCOUNT_ROOT="$scratch/state" "$scratch/test"
