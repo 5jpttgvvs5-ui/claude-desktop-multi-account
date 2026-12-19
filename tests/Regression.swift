@@ -377,7 +377,8 @@ struct Regression {
         try "do-not-touch".write(toFile: logTarget, atomically: true, encoding: .utf8)
         try fs.createSymbolicLink(atPath: Paths.log, withDestinationPath: logTarget)
         log("this must not reach the symlink target")
-        precondition(try String(contentsOfFile: logTarget, encoding: .utf8) == "do-not-touch")
+        let logTargetContents = try String(contentsOfFile: logTarget, encoding: .utf8)
+        precondition(logTargetContents == "do-not-touch")
         try fs.removeItem(atPath: Paths.log)
 
 
