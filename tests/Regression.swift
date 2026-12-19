@@ -405,6 +405,13 @@ struct Regression {
         let lockTargetContents = try String(contentsOfFile: lockTarget, encoding: .utf8)
         precondition(lockTargetContents == "untouched")
 
+        let realLockParent = temp + "/real-lock-parent"
+        let linkedLockParent = temp + "/linked-lock-parent"
+        try fs.createDirectory(atPath: realLockParent, withIntermediateDirectories: true)
+        try fs.createSymbolicLink(atPath: linkedLockParent, withDestinationPath: realLockParent)
+        precondition(ManagerInstanceLock.acquire(at: linkedLockParent + "/manager.lock") == nil,
+                     "The manager lock accepted a symbolic-link parent directory.")
+
         // Durable profile-restore journal: create, advance, enumerate, and finish.
         let journalRoot = temp + "/journal-root"
         let journalTarget = Paths.appSupport + "/Claude-JournalRegression"
