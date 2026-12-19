@@ -25,8 +25,8 @@ enum OperationJournalError: Error {
 /// Durable, private transaction records for profile directory swaps.
 enum OperationJournal {
     static func begin(accountName: String, targetPath: String, rollbackPath: String,
-                      root: String = Paths.root) throws -> JournalEntry {
-        let id = UUID().uuidString
+                      id: String = UUID().uuidString, root: String = Paths.root) throws -> JournalEntry {
+        guard UUID(uuidString: id) != nil else { throw OperationJournalError.invalidEntry }
         let target = URL(fileURLWithPath: targetPath).standardizedFileURL.path
         let rollback = URL(fileURLWithPath: rollbackPath).standardizedFileURL.path
         let targetName = URL(fileURLWithPath: target).lastPathComponent
