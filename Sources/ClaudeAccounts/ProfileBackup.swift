@@ -532,7 +532,7 @@ enum ProfileBackup {
         }
     }
 
-    static func createBackup(profileDirectory: String, account: Account, destination: URL) throws {
+    static func createBackup(profileDirectory: String, account: Account, destination: URL, keyData: Data? = nil) throws {
         guard isSafeProfileDirectory(profileDirectory, for: account) else {
             throw ProfileBackupError.invalidTarget
         }
@@ -559,13 +559,15 @@ enum ProfileBackup {
         }
         let archiveData = try Data(contentsOf: archive, options: [.mappedIfSafe])
         guard archiveData.count <= maxArchiveBytes else { throw ProfileBackupError.archiveTooLarge }
-        let encrypted = try encrypt(archiveData, keyData: loadOrCreateKey(), accountName: account.name)
+        let encryptionKey: Data
+        if let keyData { encryptionKey = keyData } else { encryptionKey = try loadOrCreateKey() }
+        let encrypted = try encrypt(archiveData, keyData: encryptionKey, accountName: account.name)
         try encrypted.write(to: destination, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
     }
 
     /// The current folder is moved to a rollback path and is never deleted during restore.
-    static func restoreBackup(from source: URL, profileDirectory: String, account: Account) throws {
+    static func restoreBackup(from source: URL, profileDirectory: String, account: Account, keyData: Data? = nil) throws {
         guard isSafeProfileDirectory(profileDirectory, for: account),
               (try? FileManager.default.destinationOfSymbolicLink(atPath: source.path)) == nil else {
             throw ProfileBackupError.invalidTarget
@@ -580,7 +582,9 @@ enum ProfileBackup {
             throw ProfileBackupError.archiveTooLarge
         }
         let backupData = try Data(contentsOf: source, options: [.mappedIfSafe])
-        let plaintext = try decrypt(backupData, keyData: loadExistingKey(), accountName: account.name)
+        let decryptionKey: Data
+        if let keyData { decryptionKey = keyData } else { decryptionKey = try loadExistingKey() }
+        let plaintext = try decrypt(backupData, keyData: decryptionKey, accountName: account.name)
         guard plaintext.count <= maxArchiveBytes else { throw ProfileBackupError.archiveTooLarge }
         let expectedTopLevel = account.dataDir == nil ? "Claude" : "Claude-" + account.name
         _ = try validateZipArchive(plaintext, expectedRoot: expectedTopLevel)
