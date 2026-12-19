@@ -405,6 +405,33 @@ struct Regression {
         let lockTargetContents = try String(contentsOfFile: lockTarget, encoding: .utf8)
         precondition(lockTargetContents == "untouched")
 
+        // Durable profile-restore journal: create, advance, enumerate, and finish.
+        let journalRoot = temp + "/journal-root"
+        let journalTarget = Paths.appSupport + "/Claude-JournalRegression"
+        let journalID = UUID().uuidString
+        let journalRollback = journalTarget + ".pre-restore-" + journalID
+        let journal = try OperationJournal.begin(
+            accountName: "JournalRegression",
+            targetPath: journalTarget,
+            rollbackPath: journalRollback,
+            root: journalRoot
+        )
+        precondition(journal.phase == .prepared)
+        var advancedJournal = journal
+        advancedJournal.phase = .originalMoved
+        try OperationJournal.update(advancedJournal, root: journalRoot)
+        let pendingJournal = OperationJournal.pending(root: journalRoot)
+        precondition(pendingJournal == [advancedJournal],
+                     "The durable journal did not preserve its latest transaction phase.")
+        let journalPath = journalRoot + "/operations/" + journal.id + ".json"
+        let journalAttributes = try fs.attributesOfItem(atPath: journalPath)
+        let journalPermissions = (journalAttributes[.posixPermissions] as? NSNumber)?.intValue ?? 0o777
+        precondition((journalPermissions & 0o077) == 0,
+                     "The operation journal is accessible to other local users.")
+        try OperationJournal.finish(advancedJournal, root: journalRoot)
+        precondition(OperationJournal.pending(root: journalRoot).isEmpty,
+                     "A completed operation journal was not removed.")
+
         Registry.save([profile])
         let registryAttributes = try fs.attributesOfItem(atPath: Paths.registry)
         let permissions = (registryAttributes[.posixPermissions] as? NSNumber)?.intValue ?? 0o777
