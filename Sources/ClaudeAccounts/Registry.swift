@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// One Claude desktop account: its own data folder and its own copy of Claude.app.
@@ -46,12 +47,24 @@ func log(_ message: String) {
     guard (try? fm.destinationOfSymbolicLink(atPath: Paths.log)) == nil else { return }
     let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm:ss"
     let line = "\(f.string(from: Date())) \(message)\n"
-    if let h = FileHandle(forWritingAtPath: Paths.log) {
-        h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close()
-    } else {
-        try? line.write(toFile: Paths.log, atomically: true, encoding: .utf8)
+
+    // Open the log without following a symlink. A separate lstat-style check above
+    // is not sufficient on its own because the path can be swapped before open().
+    let descriptor = Darwin.open(Paths.log, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW, mode_t(0o600))
+    guard descriptor >= 0 else { return }
+    defer { _ = Darwin.close(descriptor) }
+    guard Darwin.fchmod(descriptor, mode_t(0o600)) == 0 else { return }
+
+    let bytes = Array(line.utf8)
+    var offset = 0
+    while offset < bytes.count {
+        let written = bytes.withUnsafeBytes { storage -> Int in
+            guard let base = storage.baseAddress else { return -1 }
+            return Darwin.write(descriptor, base.advanced(by: offset), bytes.count - offset)
+        }
+        guard written > 0 else { return }
+        offset += written
     }
-    try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: Paths.log)
 }
 
 /// accounts.tsv: name <TAB> data dir ("-" = Claude default) <TAB> app path
