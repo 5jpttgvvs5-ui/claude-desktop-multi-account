@@ -1,6 +1,9 @@
 import Darwin
 import Foundation
 
+@_silgen_name("flock")
+private func systemFlock(_ descriptor: Int32, _ operation: Int32) -> Int32
+
 /// Prevents two manager processes from mutating the same account registry and profiles.
 enum ManagerInstanceLock {
     private static var heldDescriptor: Int32?
@@ -32,12 +35,7 @@ enum ManagerInstanceLock {
             _ = Darwin.close(fd)
             return nil
         }
-        var lock = Darwin.flock()
-        lock.l_type = Int16(F_WRLCK)
-        lock.l_whence = Int16(SEEK_SET)
-        lock.l_start = 0
-        lock.l_len = 0
-        guard Darwin.fcntl(fd, F_SETLK, &lock) == 0 else {
+        guard systemFlock(fd, LOCK_EX | LOCK_NB) == 0 else {
             _ = Darwin.close(fd)
             return nil
         }
@@ -45,12 +43,7 @@ enum ManagerInstanceLock {
     }
 
     static func releaseForTesting(_ descriptor: Int32) {
-        var lock = Darwin.flock()
-        lock.l_type = Int16(F_UNLCK)
-        lock.l_whence = Int16(SEEK_SET)
-        lock.l_start = 0
-        lock.l_len = 0
-        _ = Darwin.fcntl(descriptor, F_SETLK, &lock)
+        _ = systemFlock(descriptor, LOCK_UN)
         _ = Darwin.close(descriptor)
     }
 }
