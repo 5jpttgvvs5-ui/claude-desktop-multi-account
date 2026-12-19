@@ -349,7 +349,8 @@ struct Regression {
             method: 0,
             unixMode: 0x81a4
         )
-        precondition(try ProfileBackup.validateZipArchive(childOnlyZip, expectedRoot: "Claude-work") == 1)
+        let childOnlyExpandedSize = try ProfileBackup.validateZipArchive(childOnlyZip, expectedRoot: "Claude-work")
+        precondition(childOnlyExpandedSize == 1)
         do {
             _ = try ProfileBackup.validateZipArchive(
                 syntheticZip(name: "Claude-work/../escape.txt", unixMode: 0x81a4), expectedRoot: "Claude-work"
