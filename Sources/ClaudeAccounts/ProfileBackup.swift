@@ -312,7 +312,6 @@ enum ProfileBackup {
         var seenNames = Set<String>()
         var seenLocalOffsets = Set<UInt32>()
         var localRanges: [Range<Int>] = []
-        var rootDirectoryFound = false
 
         for _ in 0..<Int(entryCount) {
             guard cursor <= centralEnd - 46,
@@ -355,7 +354,6 @@ enum ProfileBackup {
                   seenNames.insert(name).inserted else {
                 throw ProfileBackupError.invalidArchiveLayout
             }
-            if components.count == 1 && isDirectory { rootDirectoryFound = true }
 
             // Unix-hosted ZIPs encode the file type in the upper mode bits.
             let hostOS = madeBy >> 8
@@ -424,7 +422,9 @@ enum ProfileBackup {
             cursor += recordLength
         }
 
-        guard cursor == centralEnd, rootDirectoryFound else {
+        // ditto may omit an explicit directory entry for the kept parent; all members
+        // are still required to be rooted under expectedRoot above.
+        guard cursor == centralEnd else {
             throw ProfileBackupError.invalidArchiveLayout
         }
         return expandedTotal
@@ -551,7 +551,7 @@ enum ProfileBackup {
         defer { try? FileManager.default.removeItem(at: scratch) }
 
         let archive = scratch.appendingPathComponent("profile.zip")
-        try runDitto(["-c", "-k", "--sequesterRsrc", "--keepParent", profileDirectory, archive.path])
+        try runDitto(["-c", "-k", "--rsrc", "--keepParent", profileDirectory, archive.path])
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: archive.path)
         try ensureProfileStopped(account)
         guard (try? FileManager.default.destinationOfSymbolicLink(atPath: destination.path)) == nil else {
