@@ -417,16 +417,16 @@ struct Regression {
             id: journalID,
             root: journalRoot
         )
-        precondition(journal.phase == .prepared)
+        precondition(journal.phase == JournalPhase.prepared)
         var advancedJournal = journal
-        advancedJournal.phase = .originalMoved
+        advancedJournal.phase = JournalPhase.originalMoved
         try OperationJournal.update(advancedJournal, root: journalRoot)
         let pendingJournal = OperationJournal.pending(root: journalRoot)
         precondition(pendingJournal == [advancedJournal],
                      "The durable journal did not preserve its latest transaction phase.")
         let journalPath = journalRoot + "/operations/" + journal.id + ".json"
         let journalAttributes = try fs.attributesOfItem(atPath: journalPath)
-        let journalPermissions = (journalAttributes[.posixPermissions] as? NSNumber)?.intValue ?? 0o777
+        let journalPermissions = (journalAttributes[FileAttributeKey.posixPermissions] as? NSNumber)?.intValue ?? 0o777
         precondition((journalPermissions & 0o077) == 0,
                      "The operation journal is accessible to other local users.")
         try OperationJournal.finish(advancedJournal, root: journalRoot)
